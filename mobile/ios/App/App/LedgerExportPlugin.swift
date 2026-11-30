@@ -11,7 +11,9 @@ final class LedgerViewController: CAPBridgeViewController {
 final class LedgerExportPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LedgerExportPlugin"
     let jsName = "LedgerExport"
-    let pluginMethods = [CAPPluginMethod(name: "shareJson", returnType: CAPPluginReturnPromise)]
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "shareJson", returnType: CAPPluginReturnPromise)
+    ]
 
     @objc func shareJson(_ call: CAPPluginCall) {
         guard let filename = call.getString("filename"),
