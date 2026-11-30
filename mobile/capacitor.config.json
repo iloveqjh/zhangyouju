@@ -1,0 +1,18 @@
+{
+  "appId": "dev.ledgerworkspace.ios",
+  "appName": "账有据",
+  "webDir": "www",
+  "server": {
+    "errorPath": "webview-recovery.html"
+  },
+  "android": {
+    "minWebViewVersion": 108,
+    "loggingBehavior": "none"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

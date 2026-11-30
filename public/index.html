@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f7fa">
+  <meta name="description" content="面向个人和小企业的本地优先记账工具">
+  <meta name="apple-mobile-web-app-title" content="账有据">
+  <title>账有据</title>
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/import-layout.css">
+  <link rel="stylesheet" href="/company.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="header">
+    <a class="brand" href="#overview" aria-label="账有据总览">
+      <span class="brand-mark" aria-hidden="true">L</span>
+      <strong>账有据</strong>
+    </a>
+    <select id="workspace-select" aria-label="切换账本" disabled></select>
+    <button type="button" class="button workspace-shortcut" data-action="other-workspace" disabled>公司账本</button>
+    <span id="connection" class="connection">本地账本</span>
+    <a href="#settings" class="header-settings" aria-label="设置" title="设置">⚙</a>
+  </header>
+  <aside id="app-update" class="app-update" aria-label="应用版本" hidden>
+    <div><strong>有新版本可用</strong><small>更新会重新加载页面。请先完成手头的导入预览或表单。</small></div>
+    <button class="button" type="button">更新并重新打开</button>
+  </aside>
+  <div class="layout">
+    <nav aria-label="主导航" class="nav" id="personal-nav">
+      <a href="#overview"><span aria-hidden="true">◈</span>总览</a>
+      <a href="#transactions"><span aria-hidden="true">≡</span>流水</a>
+      <button type="button" class="nav-book" data-action="add" disabled><span aria-hidden="true">＋</span>记一笔</button>
+      <a href="#reports"><span aria-hidden="true">▤</span>统计</a>
+      <a href="#accounts"><span aria-hidden="true">▱</span>账户</a>
+      <a href="#import" class="nav-secondary"><span aria-hidden="true">↧</span>导入</a>
+    </nav>
+    <nav aria-label="公司导航" class="nav company-nav" id="company-nav" hidden>
+      <a href="#company-overview"><span aria-hidden="true">◈</span>工作台</a>
+      <a href="#company-vouchers"><span aria-hidden="true">≡</span>凭证</a>
+      <button type="button" class="nav-book" data-action="company-new-voucher"><span aria-hidden="true">＋</span>录凭证</button>
+      <a href="#company-bank"><span aria-hidden="true">▱</span>对账</a>
+      <a href="#company-tax"><span aria-hidden="true">▤</span>申报</a>
+      <a href="#company-close" class="nav-secondary"><span aria-hidden="true">◧</span>月结</a>
+      <a href="#company-reports" class="nav-secondary"><span aria-hidden="true">▥</span>报表</a>
+    </nav>
+    <main id="main" tabindex="-1"><p>正在打开本地账本…</p></main>
+  </div>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "name": "ledger-workspace-ios",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "stage:ios": "node stage-ios.mjs",
+    "copy:ios": "npm run stage:ios && cap copy ios",
+    "sync:ios": "npm run stage:ios && cap sync ios",
+    "open:ios": "cap open ios",
+    "stage:android": "node stage-ios.mjs",
+    "sync:android": "npm run stage:android && cap sync android",
+    "open:android": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.2",
+    "@capacitor/core": "8.6.2",
+    "@capacitor/ios": "8.6.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.2"
+  }
+}

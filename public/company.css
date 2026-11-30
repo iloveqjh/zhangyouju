@@ -1,0 +1,95 @@
+.company-page { min-width: 0; }
+.company-header { display: flex; align-items: end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.company-header h1 { overflow-wrap: anywhere; }
+.company-header p { margin: 4px 0 0; }
+.company-period { min-width: 9rem; }
+.company-demo { display: inline-flex; color: var(--primary); background: var(--soft); border-radius: 5px; padding: 2px 7px; font-size: .78rem; font-weight: 700; margin-bottom: 4px; }
+.company-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.company-steps { list-style: none; margin: 0; padding: 0; }
+.company-steps li + li { border-top: 1px solid var(--line); }
+.company-steps a { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 9px 0; min-height: 45px; }
+.company-steps small { text-align: right; }
+.company-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.company-metrics strong { display: block; overflow-wrap: anywhere; font-size: clamp(1rem, 3.4vw, 1.45rem); font-variant-numeric: tabular-nums; }
+.company-notice { margin: 0 0 13px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); }
+.company-notice p:last-child { margin: 0; }
+.company-evidence { overflow-wrap: anywhere; }
+.company-panel-body > details + details { border-top: 1px solid var(--line); margin-top: 9px; padding-top: 9px; }
+.company-panel-body summary, .company-assist summary { font-weight: 650; }
+.company-form { margin-top: 9px; }
+.company-form textarea, .company-assist textarea { min-height: 84px; width: 100%; padding: 8px; color: var(--ink); background: var(--field); border: 1px solid var(--field-line); border-radius: 9px; font: inherit; resize: vertical; }
+.company-lines { display: grid; gap: 9px; }
+.company-line { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(65px, .6fr) minmax(0, 1fr); gap: 8px; }
+.company-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.company-actions form { margin: 0; }
+.company-table { width: 100%; overflow-x: auto; }
+.company-table table { width: 100%; min-width: 480px; text-align: left; border-collapse: collapse; }
+.company-table th, .company-table td { border-bottom: 1px solid var(--line); padding: 7px 9px; font-variant-numeric: tabular-nums; }
+.company-table th[scope="col"] { color: var(--muted); }
+.company-table :is(th, td):first-child { white-space: nowrap; }
+.company-table td { overflow-wrap: anywhere; }
+.company-output { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--soft); border-radius: 8px; padding: 8px 10px; }
+.company-detail { margin: 10px 0; }
+.company-variances { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.company-variance { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.company-variance h3 { margin: 0 0 6px; }
+.company-variance dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 9px; }
+.company-variance dd { font-size: .94rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.company-variance dt, .company-variance p { font-size: .84rem; }
+.company-variance p { margin-bottom: 0; }
+.company-check { display: flex; align-items: flex-start; gap: 8px; }
+.company-check input { margin: .23em 0 0; flex: none; }
+.company-ai-output:empty { display: none; }
+.company-gap-list { margin: 0; padding-inline-start: 1.25em; }
+.company-gap-list p { margin: 3px 0 8px; overflow-wrap: anywhere; }
+.company-report-summary { padding: 5px 0 10px; }
+.company-report-check { margin-bottom: 6px; font-size: .88rem; }
+.company-report-periods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 8px; }
+.company-report-period { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.company-report-period h3 { margin: 0 0 8px; }
+.company-report-table table { min-width: 100%; }
+.company-report-table :is(th, td):first-child { white-space: normal; }
+.company-report-table th, .company-report-table td { padding-inline: 8px; }
+.company-report-table .button { padding-inline: 8px; font-size: .83rem; white-space: nowrap; }
+.company-report-money { display: inline-block; font-weight: 650; margin-inline-end: 5px; white-space: nowrap; }
+.company-account-label small { display: block; }
+.company-direction { color: var(--danger); }
+.company-bank-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.company-bank-table table td:first-child { min-width: 110px; }
+.company-bank-balances { display: grid; gap: 8px; }
+.company-bank-balance { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.company-bank-balance header { display: flex; justify-content: space-between; gap: 8px; }
+.company-bank-balance h3 { margin: 0; }
+.company-bank-balance dl { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 8px 0 0; }
+.company-bank-balance dt { font-size: .84rem; }
+.company-bank-balance dd { font-weight: 700; font-variant-numeric: tabular-nums; }
+.company-timing-card dl { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 8px; }
+.company-group-candidates { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.company-group-candidates .company-variance .company-actions { margin-top: 5px; }
+.company-group-options { min-width: 0; margin: 0; padding: 9px; border: 1px solid var(--line); border-radius: 10px; }
+.company-group-options legend { padding-inline: 4px; font-weight: 650; }
+.company-group-option-list { max-height: min(24dvh, 240px); overflow-y: auto; margin-top: 5px; }
+.company-group-option, .company-group-items li { display: grid; align-items: start; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.company-group-option { grid-template-columns: auto minmax(0, 1fr) auto; cursor: pointer; }
+.company-group-option[hidden] { display: none; }
+.company-group-option input { align-self: center; }
+.company-group-option span, .company-group-items li > span:first-child { overflow-wrap: anywhere; }
+.company-group-option small, .company-group-items small { display: block; }
+.company-group-option strong, .company-group-amount { font-variant-numeric: tabular-nums; text-align: end; }
+.company-group-items { margin: 0 0 14px; padding: 0; list-style: none; }
+.company-group-items li { grid-template-columns: minmax(0, 1fr) minmax(84px, auto); }
+.company-group-amount { display: grid; justify-items: end; gap: 4px; overflow-wrap: anywhere; }
+.company-group-items .button { font-size: .85rem; }
+.nav[hidden] { display: none; }
+@media (max-width: 760px) {
+  .company-grid { display: block; }
+  .company-variances { grid-template-columns: 1fr; }
+}
+@media (max-width: 650px) {
+  .company-period { min-width: 8.2rem; }
+  .company-report-periods { grid-template-columns: 1fr; }
+  .company-report-table th, .company-report-table td { padding-inline: 4px; }
+  .company-bank-balance dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .company-line { grid-template-columns: minmax(0, 1fr) minmax(52px, .55fr) minmax(0, .9fr); gap: 5px; }
+  .company-line select, .company-line input { padding-inline: 5px; }
+}

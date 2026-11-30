@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ledger_startup_background">#f8f7fa</color>
+    <color name="ledger_icon_background">#54398c</color>
+    <color name="ledger_navigation_scrim">#17131d</color>
+</resources>

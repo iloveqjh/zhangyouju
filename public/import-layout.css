@@ -1,0 +1,229 @@
+.import-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+.import-workspace:not(.import-workspace-review) .import-support {
+  width: min(100%, 680px);
+}
+
+.import-review, .import-support { min-width: 0; }
+.import-file-panel h2 { margin-bottom: 16px; }
+.import-file-panel form > p { margin: 0; }
+.import-file-field input {
+  min-height: 50px;
+  background: var(--soft);
+  border-style: dashed;
+}
+
+.import-file-panel h2,
+.import-review h2,
+.import-review h3 {
+  scroll-margin-top: 82px;
+}
+
+.import-review-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.import-review-heading > div { min-width: 0; }
+.import-review-heading > button { flex-shrink: 0; }
+
+.import-source-label {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.import-filename {
+  overflow: hidden;
+  margin: 2px 0 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-review-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 16px;
+}
+
+.import-review-counts span {
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.import-review-counts [data-disposition="review"] {
+  background: var(--soft);
+  color: var(--primary);
+}
+
+.import-review-counts [data-disposition="conflict"],
+.import-errors { color: var(--danger); }
+.import-errors, .import-sheet { margin: 0 0 12px; }
+
+.import-mappings {
+  min-width: 0;
+  margin: 0 0 18px;
+  padding: 10px 13px 13px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.import-map-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px 14px;
+}
+
+.import-map-fields label { overflow-wrap: anywhere; }
+.import-mapping-status { margin: 0 0 8px; }
+
+.import-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(104px, auto) auto;
+  align-items: end;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+
+.import-toolbar h3 { align-self: center; margin: 0; }
+.import-toolbar h3 span { display: inline-block; margin-left: 4px; font-weight: 400; }
+.import-toolbar label { min-width: 0; }
+.import-bulk { position: relative; }
+.import-bulk summary {
+  min-height: 40px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--primary);
+  white-space: nowrap;
+  font-size: .85rem;
+}
+
+.import-bulk > div {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  min-width: max-content;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.import-bulk button { justify-content: flex-start; }
+
+.import-review .import-list {
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.import-review .import-row { padding: 12px; }
+.import-row[data-disposition="conflict"] .row-reason { color: var(--danger); }
+.import-row-head { align-items: start; }
+.import-row-head input { margin: 4px 0 0; }
+.import-row-head .import-row-main { min-width: 0; }
+.import-row-main strong { font-size: .95rem; }
+.import-row-head .import-row-value { flex: 0 1 auto; max-width: 43%; text-align: right; }
+.import-row-value .amount { display: block; max-width: none; }
+.import-row-value .import-row-status { line-height: 1.45; }
+
+.import-row-controls {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0 26px;
+}
+
+.import-row-controls:empty { display: none; }
+.import-review .import-row-controls p,
+.import-review .import-row-controls .form-grid { margin: 0; }
+.import-row-controls .import-refund-search { font-size: .88rem; color: var(--muted); }
+.import-review .import-refund-search form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-top: 8px;
+}
+
+.import-pagination { justify-content: center; }
+.import-action-dock {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.import-action-dock strong { font-size: .88rem; font-variant-numeric: tabular-nums; }
+.import-action-dock button { min-height: 44px; }
+
+.import-confirm p { margin-bottom: 10px; }
+.import-confirm .import-summary {
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-bottom: 18px;
+}
+
+.import-confirm .import-summary dd,
+.import-confirm-accounts li > strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.import-confirm h3 { margin: 0; }
+.import-confirm-accounts { margin: 4px 0 12px; }
+.import-confirm-accounts li { align-items: start; }
+.import-confirm-accounts li > strong { max-width: 42%; overflow-wrap: anywhere; }
+.import-confirm-actions { margin-top: 16px; justify-content: flex-end; }
+
+@media (min-width: 1000px) {
+  .import-workspace-review {
+    grid-template-columns: minmax(0, 1fr) minmax(270px, 315px);
+  }
+
+  .import-workspace-review .import-file-panel form { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 650px) {
+  .import-workspace { gap: 18px; }
+  .import-toolbar { gap: 6px; }
+  .import-toolbar h3 { font-size: .92rem; }
+  .import-toolbar label { font-size: .75rem; }
+  .import-review h2,
+  .import-review h3,
+  .import-file-panel h2 { scroll-margin-top: 68px; }
+  .import-list { scroll-margin-bottom: 135px; }
+  .import-review [data-import] { scroll-margin-bottom: calc(var(--ledger-mobile-nav-space, 56px) + 70px); }
+  .import-row-controls { margin-left: 0; }
+  .import-action-dock {
+    position: sticky;
+    z-index: 2;
+    bottom: var(--ledger-mobile-nav-space, calc(56px + env(safe-area-inset-bottom)));
+  }
+
+  body:has(.import-workspace-review) .notice {
+    bottom: calc(var(--ledger-mobile-nav-space, 56px) + 68px);
+    pointer-events: none;
+  }
+
+  .import-confirm-actions button { flex: 1; }
+}
