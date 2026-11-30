@@ -41,3 +41,24 @@ jobs:
             cmp "mobile/www/$file" "$app/public/$file"
           done
           echo 'iPhone device archive compiled. This check does not create a signed package.'
+      - name: Package for local signing
+        run: |
+          app="$RUNNER_TEMP/ZhangYouJu.xcarchive/Products/Applications/App.app"
+          staging="$RUNNER_TEMP/ios-local-signing"
+          mkdir -p "$staging/Payload"
+          ditto "$app" "$staging/Payload/App.app"
+          test ! -e "$staging/Payload/App.app/embedded.mobileprovision"
+          test -x "$staging/Payload/App.app/App"
+          cd "$staging"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/zhangyouju-ios-unsigned.ipa"
+          cd "$RUNNER_TEMP"
+          unzip -tq zhangyouju-ios-unsigned.ipa
+          shasum -a 256 zhangyouju-ios-unsigned.ipa > zhangyouju-ios-unsigned.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zhangyouju-ios-unsigned
+          path: |
+            ${{ runner.temp }}/zhangyouju-ios-unsigned.ipa
+            ${{ runner.temp }}/zhangyouju-ios-unsigned.sha256
+          if-no-files-found: error
+          retention-days: 14
