@@ -29,7 +29,7 @@ bash mobile/export-ipa.sh /path/to/ExportOptions.plist ./ledger-ios-export
 
 脚本准备网页资源、归档并导出，在写出 `ledger-ios-export/Ledger.ipa` 前验证签名和设备描述文件。可在 Mac 的本地环境中设置 `LEDGER_IOS_DEVICE_UDID`，让脚本核对目标 iPhone 是否在描述文件内。签名身份和设备描述文件由构建机管理。 [Xcode 命令行导出](https://developer.apple.com/library/archive/technotes/tn2339/_index.html)
 
-Windows 可运行 `npm ci` 和 `npm run sync:ios` 准备工程资源。生成签名安装包需要在具备 Xcode 与签名权限的环境中完成归档。
+Windows 可运行 `npm ci` 和 `npm run sync:ios` 准备工程资源。无签名的 iPhone 设备归档已通过 Xcode 26.6 构建检查。生成签名安装包需要在具备 Xcode 与签名权限的环境中完成归档。 [云端构建记录](https://github.com/iloveqjh/zhangyouju/actions/runs/46429280206)
 
 ## 首轮真机验收
 
@@ -38,4 +38,4 @@ Windows 可运行 `npm ci` 和 `npm run sync:ios` 准备工程资源。生成签
 3. 通过 iOS「文件」选取合成微信 XLSX，核对预览、部分退款和转账配对。
 4. 点击个人及公司账本的备份导出，在系统分享面板选择「存储到文件」，将文件重新导入为独立账本，核对流水或凭证。测试公司申报底稿和月度复核包的导出及取消。
 
-这份工程内置本地网页资源。需要服务器的个人云同步、公司云备份和在线 AI 在此试用配置中未连接。Windows 可验证资源准备及浏览器交互。Xcode 编译、签名、iPhone 文件选择、导出、数据持久化和真机离线行为仍待验收。
+这份工程内置本地网页资源。需要服务器的个人云同步、公司云备份和在线 AI 在此试用配置中未连接。Windows 可验证资源准备及浏览器交互。签名、iPhone 文件选择、导出、数据持久化和真机离线行为仍待验收。

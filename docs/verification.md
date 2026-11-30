@@ -1,5 +1,9 @@
 # 账有据验收记录
 
+## 2026-11-30 iPhone 原生构建
+
+Xcode 26.6 在 GitHub 托管 macOS 上完成 arm64 iPhone 设备归档。首次编译发现 JSON 分享插件的方法数组被 Swift 推断为可空元素，补上 Capacitor 要求的 `[CAPPluginMethod]` 后重新归档通过。包内最低系统为 iOS 17，应用标识为 `dev.ledgerworkspace.ios`。已核对入口文件、账本模块及导入模块，并生成供本地签名使用的未签名 IPA。签名和真机主流程待验收。 [构建记录](https://github.com/iloveqjh/zhangyouju/actions/runs/46429280206)
+
 ## 2026-11-30 Android 安装与离线验收
 
 Windows 使用 JDK 21、Gradle 8.14.3、Android SDK 36 构建 `0.2.1` 调试 APK。应用标识为 `dev.ledgerworkspace.android`，最低 API 29，目标 API 36。用 Android 构建工具确认 v2 签名，并核对包内 29 个网页资源。交付及模拟器复测的 APK SHA-256 为 `ef1b7856a602e76a87ab16ea717fe2149b03f12502ebee335411ccc988b686c9`。 [Android 构建步骤](../mobile/ANDROID.md)

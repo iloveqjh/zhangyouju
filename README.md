@@ -77,7 +77,7 @@ node scripts/mobile-preview.mjs 192.168.137.1
 
 | 平台 | 当前支持和验证范围 |
 | --- | --- |
-| iPhone | 可用 Safari 访问网页版并添加到主屏幕。原生 Xcode 工程最低设为 iOS 17，仍需在 Mac 上编译、签名并在 iPhone 验证安装、文件选择和系统分享。上方截图来自 WebKit 的 iPhone 尺寸测试。 [iPhone 签名和导出步骤](mobile/README.md) |
+| iPhone | 可用 Safari 访问网页版并添加到主屏幕。原生 Xcode 工程最低设为 iOS 17，无签名设备归档已通过 Xcode 26.6 编译。签名安装、文件选择和系统分享仍待真机验证。上方截图来自 WebKit 的 iPhone 尺寸测试。 [iPhone 签名和导出步骤](mobile/README.md) |
 | Android | 支持原生测试 APK 和移动网页。APK 面向 Android 10 及以上，需要 Android System WebView 108 或更新版本。内置个人与公司账本，支持系统返回键、文件选择与备份保存。 [构建与手机验收步骤](mobile/ANDROID.md) · [验收记录](docs/verification.md) |
 
 旧浏览器如果缺少 XLSX 解压接口，导入页面会提示改用 CSV。系统版本、浏览器版本和实际设备会共同影响功能可用性。
