@@ -1,0 +1,43 @@
+name: iPhone device archive check
+
+on:
+  push:
+    branches:
+      - verify/ios-device-archive
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-device-archive:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Prepare iPhone web assets
+        run: |
+          npm --prefix mobile ci
+          npm --prefix mobile run sync:ios
+      - name: Compile and archive for an iPhone
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcodebuild -project mobile/ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/ZhangYouJu.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
+      - name: Check archived app and bundled files
+        run: |
+          app="$RUNNER_TEMP/ZhangYouJu.xcarchive/Products/Applications/App.app"
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")" = dev.ledgerworkspace.ios
+          test "$(plutil -extract MinimumOSVersion raw -o - "$app/Info.plist")" = 17.0
+          xcrun vtool -show-build "$app/App"
+          for file in index.html app.js src/imports.js; do
+            cmp "mobile/www/$file" "$app/public/$file"
+          done
+          echo 'iPhone device archive compiled. This check does not create a signed package.'
