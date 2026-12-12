@@ -1,4 +1,5 @@
 import { FALLBACK_CATEGORIES, isActiveCategory, parseMinor, transactionSources } from './core.mjs';
+import { normalizeMemory } from './memory.mjs';
 import { addReconciliation, hasStatementReceipt, isStatementFee, reconciliationOrder, transferSides } from './reconciliation.mjs';
 
 export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
@@ -338,7 +339,9 @@ function reversedTransactionIds(workspace) {
 
 // Build once per immutable ledger snapshot. Keep only a representative transaction
 // and whether the supporting entries agree; never learn from the unconfirmed file.
-export function createClassificationAdvisor(workspace, reversed = reversedTransactionIds(workspace)) {
+export function createClassificationAdvisor(workspace, reversed = reversedTransactionIds(workspace), memory) {
+  const preferences = normalizeMemory(workspace, memory);
+  const pinned = new Map(preferences.pins.map(pin => [JSON.stringify([pin.kind, normalized(pin.merchant)]), pin.categoryId]));
   const active = new Map();
   const enabled = (id, kind) => {
     if (!active.has(id)) active.set(id, isActiveCategory(workspace.categories, id, kind));
@@ -348,6 +351,7 @@ export function createClassificationAdvisor(workspace, reversed = reversedTransa
     .map(rule => ({ ...rule, needle: normalized(rule.text), priority: rule.priority ?? 0 }))
     .sort((left, right) => right.priority - left.priority);
   const history = new Map();
+  const linked = new Set(workspace.transactions.map(tx => tx.linkedTransactionId).filter(Boolean));
   function remember(key, tx, categoryId) {
     const previous = history.get(key);
     if (!previous) history.set(key, { categoryId, tx, count: 1 });
@@ -357,8 +361,8 @@ export function createClassificationAdvisor(workspace, reversed = reversedTransa
       if (previous.tx.date <= tx.date) previous.tx = tx;
     }
   }
-  for (const tx of workspace.transactions) {
-    if (!Object.hasOwn(FALLBACK_CATEGORIES, tx.kind) || reversed.has(tx.id) || tx.splits?.length !== 1) continue;
+  for (const tx of preferences.history ? workspace.transactions : []) {
+    if (!Object.hasOwn(FALLBACK_CATEGORIES, tx.kind) || linked.has(tx.id) || reversed.has(tx.id) || tx.splits?.length !== 1) continue;
     const merchant = normalized(tx.merchant ?? '');
     const { categoryId } = tx.splits[0];
     if (!merchant || categoryId === FALLBACK_CATEGORIES[tx.kind] || !enabled(categoryId, tx.kind)) continue;
@@ -386,6 +390,10 @@ export function createClassificationAdvisor(workspace, reversed = reversedTransa
       reason: chosen.field === 'merchant' ? '命中商户规则' : '命中商品规则' };
     if (kind === 'expense' && isStatementFee(row.type) && enabled('expense-fees', kind)) {
       return { categoryId: 'expense-fees', ruleId: null, source: 'fee', reason: '账单标注手续费或服务费' };
+    }
+    const preference = pinned.get(JSON.stringify([kind, fields.merchant]));
+    if (preference && enabled(preference, kind)) {
+      return { categoryId: preference, ruleId: null, source: 'memory', reason: '已记住的商户偏好' };
     }
     const item = fields.description && history.get(JSON.stringify([kind, fields.merchant, fields.description]));
     const prior = item || history.get(JSON.stringify([kind, fields.merchant]));
@@ -459,6 +467,7 @@ function trackRefundReceipt(receipts, conflictReasons, row) {
 }
 
 export function prepareStatement(workspace, {
+  memory,
   provider, rows, errors = [], accountId, accountMap, transferDirections = {}, refundQueries = {}, batchId, sheet = '', format = 'CSV',
 }) {
   if (!Object.hasOwn(layouts, provider)) throw new Error('请选择支持的账单来源。');
@@ -474,7 +483,7 @@ export function prepareStatement(workspace, {
   const priorByParty = new Map();
   const conflictReasons = new Map();
   const reversed = reversedTransactionIds(workspace);
-  const classify = createClassificationAdvisor(workspace, reversed);
+  const classify = createClassificationAdvisor(workspace, reversed, memory);
   for (const tx of workspace.transactions) {
     const receipts = transactionSources(tx);
     for (const source of receipts) {

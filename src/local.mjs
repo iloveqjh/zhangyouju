@@ -142,12 +142,34 @@ export function mergeDeviceOperations(record, remote) {
   }, pending);
 }
 
+import { normalizeMemory } from './memory.mjs';
+import { normalizeWatchPreferences } from './watch.mjs';
+
+export function devicePreferences(snapshot, value) {
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('账本设置格式无效。');
+  const preferences = {};
+  if (value.memory !== undefined) preferences.memory = normalizeMemory(snapshot, value.memory);
+  if (value.watch !== undefined) {
+    preferences.watch = normalizeWatchPreferences(value.watch);
+    const ids = new Set(snapshot.categories.filter(item => item.direction === 'expense').map(item => item.id));
+    if (preferences.watch.budgets.some(item => item.categoryId !== null && !ids.has(item.categoryId))) {
+      throw new Error('预算包含未知支出分类。');
+    }
+  }
+  return preferences;
+}
+
 export function createBackup(record) {
-  return { format: 'ledger-workspace', version: 1, exportedAt: new Date().toISOString(), snapshot: record.snapshot };
+  return { format: 'ledger-workspace', version: 1, exportedAt: new Date().toISOString(), snapshot: record.snapshot,
+    ...(record.preferences && { preferences: devicePreferences(record.snapshot, record.preferences) }),
+    ...(record.demo && { demo: true }) };
 }
 
 export function readBackup(text) {
   const backup = JSON.parse(text);
   if (backup?.format !== 'ledger-workspace' || backup.version !== 1) throw new Error('无法识别备份版本。');
-  return validateWorkspace(backup.snapshot);
+  const snapshot = validateWorkspace(backup.snapshot);
+  devicePreferences(snapshot, backup.preferences);
+  return snapshot;
 }
