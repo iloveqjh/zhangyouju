@@ -74,6 +74,7 @@ async function run() {
     store,
     bootstrapToken: env.LEDGER_BOOTSTRAP_TOKEN || undefined,
     hosts: proxyHosts,
+    assistantOptions: env.LEDGER_ASSISTANT_ENABLED === '1' ? { env } : undefined,
     companyAssistant: env.LEDGER_COMPANY_AI_ENABLED === '1'
       ? (dto, { consent }) => requestCompanyAssistant(dto, { consent, env })
       : undefined,

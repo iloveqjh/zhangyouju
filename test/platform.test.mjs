@@ -193,7 +193,7 @@ test('stdio MCP negotiation exposes only reads and rechecks revocation', t => {
   assert.equal(start.result.protocolVersion, '2025-11-25');
   assert.equal(mcp('{"jsonrpc":"2.0","method":"notifications/initialized"}'), undefined);
   const listed = send('tools/list').result.tools;
-  assert.deepEqual(listed.map(tool => tool.name), ['ledger_summary', 'ledger_transactions']);
+  assert.deepEqual(listed.map(tool => tool.name), ['ledger_summary', 'ledger_transactions', 'ledger_monthly_brief']);
   assert.ok(listed.every(tool => tool.annotations.readOnlyHint));
   const reported = send('tools/call', { name: 'ledger_summary', arguments: {} });
   assert.equal(JSON.parse(reported.result.content[0].text).netMinor, '0');
@@ -236,4 +236,101 @@ test('MCP subprocess emits JSON-RPC lines over stdio from the file-backed worksp
   assert.equal(lines.length, 2);
   assert.equal(lines[0].result.protocolVersion, '2025-06-18');
   assert.deepEqual(JSON.parse(lines[1].result.content[0].text).items, []);
+});
+
+test('单月授权的 REST 与只读 MCP 输出一致，不能读取明细、跨月、串账、续用已撤销或到期授权', async t => {
+  const { request } = await harness(t, { bootstrapToken });
+  const make = async name => (await request('/v1/admin/workspaces', bootstrapToken, 'POST', { name })).data;
+  const owner = await make('合成甲');
+  const base = '/v1/workspaces/' + owner.workspaceId;
+  const other = '/v1/workspaces/' + (await make('合成乙')).workspaceId;
+  const period = '2026-11';
+  const input = { role: 'ledger:brief', label: '合成月报', period };
+  const grant = async (data = input) => request(base + '/tokens', owner.token, 'POST', data);
+  assert.equal((await grant({ ...input, period: undefined })).status, 400);
+  assert.equal((await grant({ ...input, role: 'ledger:read' })).status, 400);
+  const { data } = await grant();
+  const tx = { id: 'private-id', type: 'transaction.add', data: {
+    kind: 'expense', amountMinor: '9007199254740993', accountId: 'cash', merchant: 'private-name',
+    note: 'private-note', date: '2026-11-01',
+  } };
+  assert.equal((await request(base + '/sync', owner.token, 'POST', { baseVersion: 0, operations: [tx] })).status, 200);
+  const query = '/brief?period=' + period;
+  const brief = await request(base + query, data.token);
+  assert.equal(brief.status, 200);
+  assert.equal(brief.data.expenseMinor, tx.data.amountMinor);
+  assert.doesNotMatch(JSON.stringify(brief.data), /private|cash|workspaceId|categoryId|id"|transaction|note/iu);
+  assert.equal((await request(other + query, data.token)).status, 401);
+  assert.equal((await request(base + '/brief?period=2026-10', data.token)).status, 403);
+  assert.equal((await request(base + query + '&from=2026-11-01', data.token)).status, 400);
+  assert.equal((await request(base + '/brief', data.token)).status, 400);
+  for (const path of ['/transactions', '/summary', '/sync', '/tokens']) {
+    assert.equal((await request(base + path, data.token)).status, 403);
+  }
+  assert.equal((await request(base + '/sync', data.token, 'POST', {})).status, 403);
+  assert.ok(!(JSON.stringify((await request(base + '/tokens', owner.token)).data)).includes(data.token));
+  await request(base + '/tokens/' + data.id, owner.token, 'DELETE');
+  assert.equal((await request(base + query, data.token)).status, 401);
+
+  let now = Date.parse('2026-11-05T10:00:00Z');
+  const store = openStore(':memory:', { now: () => now });
+  t.after(() => store.close());
+  const { workspaceId, token } = store.create({ name: '合成' });
+  store.push(workspaceId, token, { baseVersion: 0, operations: [tx] });
+  const createClient = () => {
+    const key = store.issue(workspaceId, token, input);
+    const mcp = createLedgerMcp({ store, workspaceId, token: key.token });
+    const send = (method, params) => mcp(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }));
+    send('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {} });
+    mcp('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+    assert.deepEqual(send('tools/list').result.tools.map(tool => tool.name), ['ledger_monthly_brief']);
+    assert.equal(send('tools/call', { name: 'ledger_transactions' }).error.code, -32602);
+    const read = args => send('tools/call', { name: 'ledger_monthly_brief', arguments: args });
+    return { key, read };
+  };
+  const { key, read } = createClient();
+  const reply = read({ period }).result;
+  assert.deepEqual(reply.structuredContent, brief.data);
+  assert.deepEqual(JSON.parse(reply.content[0].text), brief.data);
+  assert.ok(read({ period: '2026-12' }).result.isError);
+  assert.equal(read({ period, workspaceId }).error.code, -32602);
+  assert.equal(read({}).error.code, -32602);
+  store.revoke(workspaceId, token, key.id);
+  assert.ok(read({ period }).result.isError);
+  const second = createClient();
+  now += 7 * 86400000;
+  assert.equal(second.key.expiresAt, new Date(now).toISOString());
+  assert.ok(second.read({ period }).result.isError);
+});
+
+test('云端意图识别默认关闭，启用后验证同源、逐次同意和输入白名单，不携带账本数据', async t => {
+  const path = '/v1/assistant/route';
+  const post = (origin, input, headers = {}) => fetch(origin + path, {
+    method: 'POST', headers: { 'content-type': 'application/json', origin, ...headers }, body: JSON.stringify(input),
+  });
+  const input = { provider: 'openai', question: '帮我看看花销', consent: true };
+  const disabled = await harness(t);
+  assert.equal((await post(disabled.origin, input)).status, 404);
+  const outgoing = [];
+  const route = { intent: 'spending', period: 'current' };
+  const { origin } = await harness(t, { assistantOptions: {
+    env: { OPENAI_API_KEY: 'synthetic-key', OPENAI_MODEL: 'synthetic-model' },
+    fetchImpl: async (_, options) => {
+      outgoing.push(JSON.parse(JSON.parse(options.body).input));
+      return Response.json({ status: 'completed', output: [{ type: 'message', content: [
+        { type: 'output_text', text: JSON.stringify(route) },
+      ] }] });
+    },
+  } });
+  assert.equal((await post(origin, input, { origin: 'https://example.org' })).status, 403);
+  assert.equal((await post(origin, input, { 'x-forwarded-host': 'test' })).status, 403);
+  assert.equal((await post(origin, { ...input, consent: false })).status, 400);
+  assert.equal((await post(origin, { ...input, transactions: [] })).status, 400);
+  assert.equal((await post(origin, { ...input, question: '我花了123元' })).status, 400);
+  assert.equal((await post(origin, { ...input, question: 'x'.repeat(3000) })).status, 413);
+  assert.equal(outgoing.length, 0);
+  const res = await post(origin, input);
+  assert.deepEqual(await res.json(), route);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(outgoing, [{ question: input.question }]);
 });
