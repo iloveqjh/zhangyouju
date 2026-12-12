@@ -7,6 +7,7 @@ Android 应用将记账页面和计算代码打包到手机。个人与公司账
 准备 Node.js 24 或更高版本、JDK 21、Android SDK Platform 36 和 Build Tools 35.0.0。将 `JAVA_HOME` 与 `ANDROID_HOME` 指向相应目录，再在仓库根目录运行以下命令。
 
 ```powershell
+npm ci
 npm --prefix mobile ci
 npm --prefix mobile run sync:android
 Set-Location mobile/android

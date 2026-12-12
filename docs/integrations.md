@@ -43,7 +43,7 @@ Invoke-RestMethod -Uri "$ledgerBase/brief?period=2026-11" -Headers $ledgerReader
 
 月报的金额字段为人民币分的整数字符串。`incomeMinor` 为收入，`grossExpenseMinor` 为退款前支出，`refundMinor` 为净退款，`expenseMinor` 为净支出，`netMinor` 为净收支。活动笔数 `activityCount` 与退款笔数 `refundEntryCount` 均按记录计数，包括相应冲正，不计算期初和转账。客户端核对时按同月和同版本查看统计页，避免把本地未同步的流水混入。
 
-ChatGPT 远程连接计划使用部署后的 HTTPS、远程 MCP 传输和 OAuth。授权页应列明账本、期限、数据范围和撤销入口。上线前需要验证同一账本版本的 App、REST 与 ChatGPT 数值相等，并提示本机未同步部分。当前的测试覆盖本地 stdio 协议，不含 ChatGPT 客户端连通性。
+远程连接已有单独的 `node server.mjs --remote-mcp` 入口，只提供单月只读月报。参见[传输、授权、撤销与部署要求](remote-mcp.md)。本机已验证临时 HTTP 授权服务和 SQLite 读库流程。尚未连接真实 OAuth 服务或 ChatGPT 客户端。上线前须比对同一账本版本的 App、REST 与 ChatGPT 数值，并提示本机未同步部分。
 
 ## 公司加密备份与本地 MCP
 
@@ -86,7 +86,7 @@ npm run company:backup -- restore --db data/company-vault.sqlite --tenant corpor
 | `/v1/assistant/providers` | 空请求。只列出已配置模型名和密钥的服务商。配置存在无法证明密钥有效。 |
 | `/v1/assistant/route` | 仅接受 `{"provider":"openai","question":"卖家退回了多少款？","consent":true}` 这样的 JSON 对象，最大 2,048 字节。响应只含 `intent` 和 `period`。 |
 
-支持 `overview`、`spending`、`income`、`refunds`、`review`、`largest`、`accounts`、`compare` 和 `unknown`。期间为 `current` 或 `previous`。模型只分类，不执行外部工具。服务拒绝额外输入字段和异常返回，25 秒超时。手机离线包可用本地助手。公司侧独立配置 `LEDGER_COMPANY_AI_ENABLED`，按次发送临时编码与脱敏信号。 [功能边界](assistant.md) · [OpenAI 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) · [Anthropic 请求头](https://platform.claude.com/docs/en/api/overview#authentication)
+支持 `overview`、`spending`、`income`、`refunds`、`review`、`largest`、`accounts`、`compare`、`audit`、`watch`、`memory`、`trend`、`focusCompare`、`focusPrevious` 和 `unknown`。期间为 `current` 或 `previous`。模型只从清单选择任务。追问由设备解析本地上下文，复盘由本地编排多项查询。服务拒绝额外输入字段和异常返回，25 秒超时。手机离线包可用本地助手。公司侧独立配置 `LEDGER_COMPANY_AI_ENABLED`，按次发送临时编码与脱敏信号。 [功能边界](assistant.md) · [OpenAI 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) · [Anthropic 请求头](https://platform.claude.com/docs/en/api/overview#authentication)
 
 本地分类和报表无需外部密钥。CLI 输入一个 UTF-8 JSON 对象 `{merchantLabel,direction,categories:[{id,name}]}`，输出分类候选或空建议。例如以下合成输入。
 
@@ -96,7 +96,7 @@ npm run company:backup -- restore --db data/company-vault.sqlite --tenant corpor
 
 可选 `openai` 或 `anthropic` Provider，显式传递 `--consent`。分别配置 `OPENAI_API_KEY` 与 `OPENAI_MODEL`，或者 `ANTHROPIC_API_KEY` 与 `ANTHROPIC_MODEL`。Anthropic 组织密钥可另外配置 `ANTHROPIC_WORKSPACE_ID`。输入前使用经授权的简化商户别名和分类名，适配器再清理数字和货币标记，用临时分类 ID 发送。测试核对请求未带结构化账务金额、日期、账户、原始账单或历史订单 ID。建议回包经候选白名单验证，外部 Provider 无记账权限。 [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Anthropic Structured Outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
 
-两个 Provider 的传输和输出测试使用合成响应。首次接入由部署者配置有效密钥和模型，验证真实供应商返回、权限、超时和费用。尚未支持任意多轮对话或直接读取票据图片。浏览器不保存模型密钥。
+两个 Provider 的传输和输出测试使用合成响应。首次接入由部署者配置有效密钥和模型，验证真实供应商返回、权限、超时和费用。浏览器不保存模型密钥。票据图片使用[本机独立识别路径](receipts.md)，不发送给模型服务商。
 
 ## 江粤校园接入预留
 

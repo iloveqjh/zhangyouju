@@ -15,6 +15,11 @@
 | 设备持久化 | 账本快照、待同步操作、当前服务器版本 | `src/local.mjs` 使用 IndexedDB。 |
 | 服务 | 静态页面、原子同步、读取和授权 | `src/platform.mjs` 用 Node HTTP 和 SQLite，`server.mjs` 启动 HTTP 或 MCP。 |
 | 智能辅助 | 本地查询与证据、模型输入清理、结构化结果校验 | `src/assistant.mjs` 复用个人报表，`src/providers.mjs` 提供模型适配，`public/assistant-view.mjs` 处理复核和交互。公司月结工作台与 MCP 共用 `companyPeriodBrief`。 |
+| 智能体 | 查询、追问和多步骤复盘 | `src/agent.mjs` 把问题和本页范围解析为受限任务，按指定月份调用报表、待整理队列、`watch` 与 `memory`。所有金额来自本地数据，外部只可选择任务和相对月份。 |
+| 分类与草稿 | 本账本设备偏好、分步确认 | `src/memory.mjs` 处理商户偏好和历史依据。`src/batch.mjs` 先检查重复及方向，再预演整批操作，通过设备序号保护写入。 |
+| 票据 | 本机识别、手工调整、草稿 | Node 使用受限回环接口和单独进程。手机包按需加载识别核心和中文模型到 Worker。`src/receipts.mjs` 复用金额与凭证规则。 |
+| 远程 MCP | 只读月报 | `src/remote-oauth.mjs` 核验外部令牌及固定映射，`src/remote-mcp.mjs` 通过独立只读 SQLite 连接复查授权、期限和撤销状态。 |
+| 小粤试用 | 合成用户与独立记账分包 | `integrations/wechat` 使用同一份源代码编译本地查询工具，独立于校园项目。 |
 
 Node ESM、原生 Web、SQLite 和 Capacitor 复用同一账务引擎，保证离线、同步、备份与统计采用一致的计算口径。历史讨论中的 React、NestJS 和 PostgreSQL 保留为后续技术选项，在托管和协作需求明确时重新评估。
 

@@ -7,6 +7,7 @@
 测试设备使用 iOS 17 或更高版本。XLSX 导入依赖 WebKit 的压缩流接口，iOS 17 是本工程选择的试用基线。开发机器使用 Capacitor 8 支持的 Xcode 和 macOS 以及 Node.js 24 或更高版本。从源码包的根目录执行以下命令。 [Capacitor 环境要求](https://capacitorjs.com/docs/getting-started/environment-setup) · [WebKit 压缩流支持](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/#compression-streams-api)
 
 ```sh
+npm ci
 cd mobile
 npm ci
 npm run sync:ios
