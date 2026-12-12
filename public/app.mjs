@@ -4,6 +4,9 @@ import { planImportedBatchReversal } from '/src/reconciliation.mjs';
 import { createCompanyUi, companyRoutes } from '/company-view.mjs';
 import { createCompanyBankDemo, createCompanyDemo } from '/company-demo.mjs';
 import { exportJson } from '/file-export.mjs';
+import { createAssistantView } from '/assistant-view.mjs';
+import { createAssistantDemo } from '/assistant-demo.mjs';
+import { openBriefGrants } from '/brief-grants.mjs';
 import { createCompanyBackup, newCompanyDevice, readCompanyBackup } from '/src/company-device.mjs';
 import {
   applyDeviceOperations, checkDeviceRemoteHistory, createBackup, ensureDeviceWorkspace, listDeviceWorkspaces, mergeDeviceOperations, newDeviceWorkspace,
@@ -18,7 +21,7 @@ const dialog = document.querySelector('#dialog');
 const androidApp = globalThis.Capacitor?.getPlatform?.() === 'android';
 const nativeApp = androidApp || location.protocol === 'capacitor:';
 const labels = { expense: '支出', income: '收入', transfer: '转账', refund: '退款', reversal: '冲正', opening: '期初余额' };
-const pages = ['overview', 'transactions', 'reports', 'accounts', 'import', 'settings'];
+const pages = ['overview', 'transactions', 'reports', 'accounts', 'import', 'settings', 'assistant'];
 const themes = { campus: '江粤校园', forest: '森林绿', ocean: '海湾蓝', midnight: '夜幕紫', custom: '自定义' };
 const themeKey = 'ledger-theme-v1';
 const activeWorkspaceKey = 'ledger-active-id';
@@ -205,7 +208,7 @@ function renderOverview() {
   const today = localDay();
   const monthly = monthReport();
   const latest = sortedTransactions().filter(tx => tx.kind !== 'opening' && tx.date <= today).slice(0, 4);
-  const balances = report(book(), { to: today }).balances;
+  const balances = monthly.balances;
   main.innerHTML = `${heading('账本总览', importLink)}
     <section class="panel period-summary" aria-labelledby="overview-period">
       <div class="section-head"><div><h2 id="overview-period">${Number(today.slice(5, 7))} 月收支</h2>
@@ -215,6 +218,7 @@ function renderOverview() {
       ${monthly.refundMinor !== '0' ? `<button type="button" class="text-button summary-refund" data-action="metric" data-id="refundMinor">
         退款 ${money(monthly.refundMinor)}</button>` : ''}
     </section>
+    ${assistant.home(today)}
     <div class="overview-grid dashboard-grid">
       <section class="panel"><div class="section-head"><h2>账户余额</h2><a href="#accounts">全部账户</a></div>
       ${accountRows(balances.slice(0, 3))}</section>
@@ -341,7 +345,7 @@ function renderReports() {
   const dayPeak = result.timeline.reduce((largest, row) => magnitude(row.netMinor) > largest ? magnitude(row.netMinor) : largest, 1n);
   const range = reportFilters.from && reportFilters.to ? `${reportFilters.from} 至 ${reportFilters.to}`
     : reportFilters.from ? `从 ${reportFilters.from} 起` : reportFilters.to ? `截至 ${reportFilters.to}` : '全部日期';
-  main.innerHTML = `${heading('收支统计')}
+  main.innerHTML = `${heading('收支统计', '<a class="button" href="#assistant">账本助手</a>')}
     <section class="panel period-summary">
       <div class="period-bar"><div class="period-presets" role="group" aria-label="统计期间">
       ${Object.entries(reportPresets).map(([id, name]) => `<button type="button" class="button" data-action="report-preset" data-id="${id}"
@@ -436,7 +440,14 @@ function importModeOptions(row, choice) {
 }
 
 function importRefundFields(row, choice) {
-  const results = row.refundCandidates ?? [];
+  const results = (row.refundCandidates ?? []).map(candidate => {
+    const mode = preview.selections[candidate.line]?.mode;
+    if (!mode?.startsWith('attach:')) return candidate;
+    const attached = candidate.attachedCapacities?.find(item => item.transactionId === mode.slice(7));
+    const availableMinor = attached?.availableMinor ?? '0';
+    return { ...candidate, availableMinor, eligible: BigInt(availableMinor) >= BigInt(row.amountMinor),
+      reason: '已匹配到账本原消费' };
+  });
   const eligible = results.filter(candidate => candidate.eligible).map(candidate => ({
     id: candidate.line ? `line:${candidate.line}` : `tx:${candidate.transactionId}`,
     name: `${candidate.line ? `同文件第 ${candidate.line} 行` : candidate.date} · ${candidate.merchant || '原支出'}
@@ -496,6 +507,8 @@ function renderImportRow(row) {
   if (selectable && row.missingId) tags.push('缺平台单号，请核对后再导入');
   if (row.restoredExcelCents) tags.push('已按 Excel 的两位小数显示恢复金额，请核对');
   if (row.purchaseRefundStatus) tags.push('原单有退款状态，请确认是否有独立退款行');
+  if (selectable && !attached && !choice.category && row.category?.reason
+    && (row.category.ambiguous || ['merchant', 'fee'].includes(row.category.source))) tags.push(row.category.reason);
   if (row.kind === 'transfer' && row.transferDirection && !row.transferCandidates?.length) {
     tags.push('未找到同额对手流水，核对到账金额及手续费后再入账');
   }
@@ -856,13 +869,14 @@ function renderSettings() {
     <div class="wide"><button class="button">添加规则</button></div></form>
     ${workspace.rules.length ? `<ul class="list">${workspace.rules.map(rule =>
       `<li class="list-row"><span class="row-main">${safe(rule.text)}</span><small>${safe(categoryPath(rule.categoryId))}</small></li>`).join('')}</ul>` : ''}`);
-  const sync = settingsPanel('服务器同步', `<form data-form="join" class="form-grid">
+  const sync = record.demo ? settingsPanel('演示数据', '<p>合成账本仅供本机试用，请切回个人账本后同步。</p>') : settingsPanel('服务器同步', `<form data-form="join" class="form-grid">
     <label class="wide">服务器账本 ID<input name="id" required value="${safe(workspace.id)}" maxlength="120"></label>
     <label class="wide">同步令牌<input name="token" type="password" required autocomplete="off"></label>
     <p class="muted wide">令牌仅保存在本页面内存。请输入本服务器发放的 Owner、Editor 或 Viewer 令牌。</p>
     <div class="wide actions"><button class="button">连接账本</button>
     <button class="primary" type="button" data-action="sync"${tokens.has(workspace.id) ? '' : ' disabled'}>立即同步</button>
-    ${record.pending.length && tokens.has(workspace.id) ? '<button class="button" type="button" data-action="merge">合并服务器改动</button>' : ''}</div>
+    ${record.pending.length && tokens.has(workspace.id) ? '<button class="button" type="button" data-action="merge">合并服务器改动</button>' : ''}
+    ${tokens.has(workspace.id) ? '<button class="button" type="button" data-action="brief-grants">月报授权</button>' : ''}</div>
     </form>`);
   main.innerHTML = `${heading('账本设置')}<div class="settings-grid">${themeSettings()}${local}${organization}${categories}${rules}${sync}</div>`;
 }
@@ -880,12 +894,13 @@ function render() {
     .map(item => ({ id: item.id, name: item.snapshot.name })), record.id);
   selector.innerHTML = `<optgroup label="个人账本">${ledgerOptions(false)}</optgroup>
     <optgroup label="公司账本">${ledgerOptions(true)}${placeholder('@new-company', '＋ 新建公司账本')}</optgroup>`;
-  document.querySelector('#connection').textContent = company ? '本机公司账本'
+  document.querySelector('#connection').textContent = company ? '本机公司账本' : record.demo ? '个人合成演示'
     : record.connected ? '已配置同步' : offlineReady ? '可离线使用' : '本地账本';
   document.querySelector('.brand').href = company ? '#company-overview' : '#overview';
   document.querySelector('.brand').setAttribute('aria-label', company ? '账有据公司工作台' : '账有据总览');
   document.querySelector('.header-settings').href = company ? '#company-settings' : '#settings';
   const current = page();
+  if (current !== 'assistant') assistant.reset();
   document.querySelectorAll('.nav a, .header-settings').forEach(link => {
     if (link.hash === `#${current}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -896,7 +911,7 @@ function render() {
     return;
   }
   ({overview: renderOverview, transactions: renderTransactions, reports: renderReports, accounts: renderAccounts,
-    import: renderImport, settings: renderSettings})[current]();
+    import: renderImport, settings: renderSettings, assistant: assistant.render})[current]();
 }
 
 function openDialog(title, content) {
@@ -917,7 +932,9 @@ function bookingFields(kind, stored = {}) {
   const accountOptions = options(book().accounts, accountId);
   const splits = Array.from({ length: splitCount }, (_, index) => {
     const number = index + 1;
-    return `<div class="split form-grid"><label>分类 ${number}<select name="category-${number}">${categoryOptions(kind, stored[`category-${number}`] ?? `${kind}-uncategorized`)}</select></label>
+    const saved = stored.kind === kind ? stored[`category-${number}`] : null;
+    const selected = saved && isActiveCategory(book().categories, saved, kind) ? saved : `${kind}-uncategorized`;
+    return `<div class="split form-grid"><label>分类 ${number}<select name="category-${number}">${categoryOptions(kind, selected)}</select></label>
       ${splitCount > 1 ? `<label>分摊金额 ${number}<input name="amount-${number}" inputmode="decimal" required value="${safe(stored[`amount-${number}`])}"></label>` : ''}</div>`;
   }).join('');
   return `<fieldset class="booking-kinds wide"><legend class="visually-hidden">类型</legend>
@@ -977,14 +994,16 @@ function transactionDetail(id) {
     </dl>
     ${tx.splits.length ? `<h3>分类分摊</h3><ul class="list">${tx.splits.map(split =>
       `<li class="list-row"><span class="row-main">${safe(categoryPath(split.categoryId))}</span><strong>${money(split.amountMinor)}</strong></li>`).join('')}</ul>` : ''}
+    ${assistant.classificationHistory(tx)}
     <details><summary>双边分录</summary><ul class="list">${tx.postings.map(posting => `<li class="list-row"><span class="row-main">${safe(accountName(posting.accountId))}</span><strong>${money(posting.amountMinor)}</strong></li>`).join('')}</ul></details>
     <div class="actions">${tx.kind === 'expense' ? `<button type="button" class="button" data-action="correction" data-kind="refund" data-id="${safe(tx.id)}">登记退款</button>` : ''}
       ${tx.kind !== 'reversal' ? `<button type="button" class="button" data-action="correction" data-kind="reversal" data-id="${safe(tx.id)}">登记冲正</button>` : ''}</div>`);
 }
 
 function drilldown(title, details) {
+  const byId = new Map(book().transactions.map(tx => [tx.id, tx]));
   openDialog(title, details.length ? `<ul class="list">${details.map(item => {
-    const tx = book().transactions.find(entry => entry.id === item.transactionId);
+    const tx = byId.get(item.transactionId);
     if (!tx) return '';
     return `<li><button type="button" class="list-row" data-action="detail" data-id="${safe(tx.id)}">
       <span class="row-main">${safe(tx.date)} · ${safe(tx.merchant || labels[tx.kind])}</span><strong>${money(item.amountMinor ?? tx.amountMinor)}</strong>
@@ -994,6 +1013,7 @@ function drilldown(title, details) {
 
 async function refreshRecords(id) {
   records = await listDeviceWorkspaces(device);
+  if (record?.id !== id) assistant.reset();
   record = records.find(item => item.id === id) ?? records[0];
   localStorage.setItem(activeWorkspaceKey, record.id);
   sessionStorage.setItem(activeWorkspaceKey, record.id);
@@ -1072,6 +1092,8 @@ async function updateCompanyRecord(change) {
 
 const companyUi = createCompanyUi({ getRecord: () => record, update: updateCompanyRecord, openDialog, money, safe, localDay,
   restoreBackup: backup => activateCompany(readCompanyBackup(backup, randomId())) });
+const assistant = createAssistantView({ root: main, getRecord: () => record, money, safe, localDay, categoryPath,
+  categoryOptions, accountName, labels, dialog, openDialog, saveOps, nativeApp, isBusy: () => busy, status });
 
 async function activateCompany(fresh, route = '#company-overview') {
   await writeDeviceWorkspace(device, fresh.snapshot.id, null, () => fresh);
@@ -1100,6 +1122,7 @@ async function requestSync(id, token, data) {
 }
 
 async function joinWorkspace(id, token) {
+  if (records.some(item => item.id === id && item.demo)) throw new Error('演示账本不能连接服务器。');
   if (records.some(item => item.id === id && item.snapshot.kind === 'company')) {
     throw new Error('公司账本使用独立的本机存储。');
   }
@@ -1164,6 +1187,7 @@ async function formAction(form, fields, data) {
     return companyUi.submit(form, fields, data);
   }
   switch (form.dataset.form) {
+    case 'assistant-confirm': return assistant.confirm(form);
     case 'book': {
       const amountMinor = parseMinor(data.amount);
       const splits = data.kind !== 'transfer' ? Array.from({ length: splitCount }, (_, index) => ({
@@ -1429,6 +1453,23 @@ document.addEventListener('click', async event => {
       return;
     }
     switch (action) {
+      case 'assistant-demo': {
+        setBusy(true);
+        const found = records.find(item => item.demo && item.snapshot.kind !== 'company');
+        if (found) {
+          await switchWorkspace(found.id);
+        } else {
+          const fresh = createAssistantDemo(localDay());
+          await writeDeviceWorkspace(device, fresh.snapshot.id, null, () => fresh);
+          await switchWorkspace(fresh.snapshot.id);
+        }
+        break;
+      }
+      case 'brief-grants': {
+        await openBriefGrants({ workspaceId: record.id, workspaceName: record.snapshot.name, token: tokens.get(record.id),
+          openDialog, dialog, safe, localDay });
+        break;
+      }
       case 'other-workspace': await openOtherWorkspaces(); break;
       case 'workspace-choice': await switchWorkspace(id); break;
       case 'workspace-company-create': openCompanyCreation(); break;
@@ -1564,7 +1605,7 @@ document.addEventListener('click', async event => {
   } catch (error) {
     status(error.message, true);
   } finally {
-    if (action.startsWith('company-') || action === 'export') setBusy(false);
+    if (action.startsWith('company-') || action === 'export' || action === 'assistant-demo') setBusy(false);
     if (['sync', 'merge'].includes(action)) {
       setBusy(false);
       button.disabled = false;

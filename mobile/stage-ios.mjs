@@ -6,10 +6,12 @@ const web = join(mobile, 'www');
 const source = new URL('../src/', import.meta.url);
 const publicFiles = new URL('../public/', import.meta.url);
 const staticFiles = [
-  'style.css', 'import-layout.css', 'company.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  'style.css', 'assistant.css', 'import-layout.css', 'company.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
 ];
-const publicScripts = ['index.html', 'sw.js', 'app.mjs', 'company-view.mjs', 'company-demo.mjs', 'file-export.mjs'];
+const publicScripts = ['index.html', 'sw.js', 'app.mjs', 'assistant-view.mjs', 'assistant-demo.mjs', 'brief-grants.mjs',
+  'company-view.mjs', 'company-demo.mjs', 'file-export.mjs'];
 const browserModules = [
+  'assistant.mjs',
   'company-assist.mjs',
   'company-bank-import.mjs',
   'company-bank-suggestions.mjs',

@@ -18,6 +18,7 @@ export default defineConfig({
     command: 'node server.mjs',
     url: `http://${host}:${port}/healthz`,
     env: { LEDGER_HOST: host, LEDGER_PORT: String(port), LEDGER_DB: ':memory:',
+      LEDGER_ASSISTANT_ENABLED: '0', LEDGER_COMPANY_AI_ENABLED: '0', LEDGER_COMPANY_BACKUP_HTTP: '0',
       LEDGER_BOOTSTRAP_TOKEN: 'synthetic-platform-test-bootstrap-0001' },
     reuseExistingServer: false,
   },
