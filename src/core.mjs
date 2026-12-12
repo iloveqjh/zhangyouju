@@ -512,6 +512,22 @@ function addTransaction(state, raw, opId) {
   return { transactions: [...state.transactions, transaction] };
 }
 
+// A change replaces only the category of a single, unlinked allocation. Prior
+// operations remain immutable and the old category is a compare-and-set guard.
+function reclassify(state, raw) {
+  const data = record(raw, ['transactionId', 'fromCategoryId', 'categoryId'], '分类调整');
+  const tx = lookup(state.transactions, identifier(data.transactionId, '交易 ID'), '交易');
+  check(['expense', 'income'].includes(tx.kind) && tx.splits.length === 1
+    && !state.transactions.some(other => other.linkedTransactionId === tx.id),
+  'locked_classification', '仅可调整未拆分且未关联退款或冲正的收支分类', 409);
+  const from = identifier(data.fromCategoryId, '原分类 ID');
+  check(from === tx.splits[0].categoryId, 'classification_conflict', '原分类已变更，请重新核对', 409);
+  const categoryId = activeCategory(state.categories, data.categoryId, tx.kind).id;
+  check(categoryId !== from, 'unchanged_category', '请选择不同的分类');
+  const updated = { ...tx, splits: [{ categoryId, amountMinor: tx.amountMinor }] };
+  return { transactions: state.transactions.map(item => item === tx ? updated : item) };
+}
+
 function canonicalJSON(value, depth = 0) {
   check(depth <= 16, 'invalid_input', '数据嵌套太深或存在循环');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
@@ -553,6 +569,9 @@ export function applyOperation(state, input) {
       break;
     case 'transaction.add':
       changes = addTransaction(state, data, id);
+      break;
+    case 'transaction.reclassify':
+      changes = reclassify(state, data);
       break;
     case 'source.link':
       changes = linkSource(state, data);

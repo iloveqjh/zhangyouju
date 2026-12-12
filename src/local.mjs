@@ -132,6 +132,11 @@ export function mergeDeviceOperations(record, remote) {
   const overlappingEdits = recentRemoteOperations.some(operation =>
     operation.type === 'category.update' && localCategoryEdits.has(operation.data.id) && !pendingIds.has(operation.id));
   if (overlappingEdits) throw new Error('同一分类在两台设备被修改。本地改动已保留，请先备份并人工核对。');
+  const reclassified = new Set(pending.filter(op => op.type === 'transaction.reclassify').map(op => op.data.transactionId));
+  if (recentRemoteOperations.some(op => op.type === 'transaction.reclassify'
+    && reclassified.has(op.data.transactionId) && !pendingIds.has(op.id))) {
+    throw new Error('同一笔交易的分类在两台设备被调整。本地改动已保留，请先备份并人工核对。');
+  }
   return applyDeviceOperations({
     ...record, snapshot: remote.snapshot, serverVersion: remote.version, pending: [],
   }, pending);
