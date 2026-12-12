@@ -29,7 +29,7 @@ export function previousMonth(period) {
   return previous;
 }
 
-function comparisonRange(period, current) {
+export function comparisonRange(period, current) {
   const previous = monthRange(previousMonth(period));
   if (monthRange(period).to === current.to) return previous;
   // An unfinished month is compared with the same elapsed days, capped at month-end.
