@@ -1,21 +1,25 @@
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { CompanyBackupError, openCompanyBackupStore } from '../src/company-cloud-backup.mjs';
+import { companyPeriodBrief } from '../src/company-period-review.mjs';
 import { companyFinancialReports } from '../src/company-reports.mjs';
 import { LedgerError } from '../src/core.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const maximumMessageBytes = 16_384;
 const periodPattern = /^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/u;
-const reportTool = {
-  name: 'ledger_company_reports',
-  description: '读取该进程启动时选定的公司备份中的财务概览汇总，金额以人民币分字符串表示。',
+const periodTool = (name, description) => ({
+  name, description,
   inputSchema: {
     type: 'object', properties: { period: { type: 'string', pattern: periodPattern.source } },
     required: ['period'], additionalProperties: false,
   },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-};
+});
+const tools = [
+  periodTool('ledger_company_reports', '读取启动时选定的公司备份中的资产负债、本月和本年累计损益，金额为人民币分字符串。'),
+  periodTool('ledger_company_review', '检查同一份公司备份的月结阻塞、凭证和银行对账数量及建议复核步骤，金额为人民币分字符串。'),
+];
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const success = (id, result) => ({ jsonrpc: '2.0', id, result });
@@ -55,7 +59,7 @@ function summarize({ version, backup }, period) {
 }
 
 function createResponder(selection) {
-  let negotiated = false;
+  let protocolVersion;
   let initialized = false;
   return line => {
     let request;
@@ -69,28 +73,33 @@ function createResponder(selection) {
     }
     const { id, method, params } = request;
     if (id === undefined) {
-      if (method === 'notifications/initialized' && negotiated) initialized = true;
+      if (method === 'notifications/initialized' && protocolVersion) initialized = true;
       return undefined;
     }
     if (typeof id !== 'string' && !Number.isSafeInteger(id)) return failure(null, -32600, 'Invalid request ID');
     if (method === 'ping') return success(id, {});
     if (method === 'initialize') {
-      if (negotiated || !isRecord(params) || !isRecord(params.capabilities) || !isRecord(params.clientInfo)
+      if (protocolVersion || !isRecord(params) || !isRecord(params.capabilities) || !isRecord(params.clientInfo)
         || typeof params.protocolVersion !== 'string') return failure(id, -32602, 'Invalid initialization');
-      negotiated = true;
-      const protocolVersion = protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0];
+      protocolVersion = protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0];
       return success(id, { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'ledger-company', version: '0.1.0' } });
     }
     if (!initialized) return failure(id, -32000, 'MCP client must initialize first');
-    if (method === 'tools/list') return success(id, { tools: [reportTool] });
+    if (method === 'tools/list') return success(id, { tools });
     if (method !== 'tools/call') return failure(id, -32601, 'Method not found');
-    if (!isRecord(params) || params.name !== reportTool.name) return failure(id, -32602, 'Unknown tool');
+    if (!isRecord(params) || !tools.some(tool => tool.name === params.name)) return failure(id, -32602, 'Unknown tool');
     const args = params.arguments;
     if (Object.keys(params).some(key => !['name', 'arguments', '_meta'].includes(key))
       || !isRecord(args) || Object.keys(args).length !== 1 || !Object.hasOwn(args, 'period')
       || typeof args.period !== 'string' || !periodPattern.test(args.period)) return failure(id, -32602, 'Invalid tool arguments');
     try {
-      return success(id, { content: content(JSON.stringify(summarize(selection, args.period))) });
+      // Only the shared aggregate brief can leave the process, never the full review package.
+      const data = params.name === 'ledger_company_review'
+        ? { ...companyPeriodBrief(selection.backup.snapshot, args.period), sourceBackupVersion: selection.version }
+        : summarize(selection, args.period);
+      const result = { content: content(JSON.stringify(data)) };
+      if (protocolVersion >= '2025-06-18') result.structuredContent = data;
+      return success(id, result);
     } catch (error) {
       if (error instanceof LedgerError && error.code === 'company_period') {
         return success(id, { isError: true, content: content('该期间早于账本启用月份。') });

@@ -605,29 +605,42 @@ function reconciliationForTrial(state, trial) {
   const balances = new Map(trial.rows.map(item => [item.accountId, item]));
   const { bank: bankMatches, journal: journalMatches } = bankMatchOccupancy(state);
   const timings = bankTimingByAccount(state, period);
-  const accounts = state.accounts.filter(item => item.bank && item.activeFrom <= period).map(account => {
+  const active = state.accounts.filter(item => item.bank && item.activeFrom <= period);
+  const byAccount = new Map(active.map(account => [account.id, {
+    statement: null, previousStatement: null, movement: 0n, unmatchedBankRowIds: [], unmatchedVoucherLines: [],
+  }]));
+  for (const statement of state.bankStatements) {
+    const item = byAccount.get(statement.accountId);
+    if (!item) continue;
+    if (statement.period === period) item.statement = { ...statement };
+    else if (nextPeriod(statement.period) === period) item.previousStatement = statement;
+  }
+  for (const row of state.bankRows) {
+    if (!row.date.startsWith(period)) continue;
+    const item = byAccount.get(row.accountId);
+    item.movement += BigInt(row.amountMinor);
+    if (!bankMatches.has(row.id)) item.unmatchedBankRowIds.push(row.id);
+  }
+  for (const voucher of state.vouchers) {
+    if (voucher.status !== 'posted' || !voucher.date.startsWith(period)) continue;
+    voucher.lines.forEach((line, lineIndex) => {
+      const item = byAccount.get(line.accountId);
+      if (!item) return;
+      const ref = { voucherId: voucher.id, lineIndex };
+      if (!journalMatches.has(voucherLineKey(ref))) item.unmatchedVoucherLines.push(ref);
+    });
+  }
+  const accounts = active.map(account => {
     const accountId = account.id;
     const { openingMinor: bookOpeningMinor, closingMinor: bookClosingMinor } = balances.get(accountId);
-    const statement = state.bankStatements.find(item => item.accountId === accountId && item.period === period) ?? null;
-    const bankRows = state.bankRows.filter(item => item.accountId === accountId && item.date.startsWith(period));
-    const statementMovementMinor = bankRows.reduce((sum, item) => sum + BigInt(item.amountMinor), 0n).toString();
-    const unmatchedBankRowIds = bankRows.filter(item => !bankMatches.has(item.id)).map(item => item.id);
-    const unmatchedVoucherLines = [];
-    for (const voucher of state.vouchers) {
-      if (voucher.status !== 'posted' || !voucher.date.startsWith(period)) continue;
-      voucher.lines.forEach((line, lineIndex) => {
-        if (line.accountId === accountId && !journalMatches.has(voucherLineKey({ voucherId: voucher.id, lineIndex }))) {
-          unmatchedVoucherLines.push({ voucherId: voucher.id, lineIndex });
-        }
-      });
-    }
+    const { statement, previousStatement, movement, unmatchedBankRowIds, unmatchedVoucherLines } = byAccount.get(accountId);
+    const statementMovementMinor = movement.toString();
     const timing = timings.get(accountId) ?? { opening: 0n, closing: 0n, groups: [] };
     const adjustedOpeningDifferenceMinor = statement ? (BigInt(bookOpeningMinor) - BigInt(statement.openingMinor) - timing.opening).toString() : null;
     const adjustedClosingDifferenceMinor = statement ? (BigInt(bookClosingMinor) - BigInt(statement.closingMinor) - timing.closing).toString() : null;
-    const previousStatement = state.bankStatements.find(item => item.accountId === accountId && nextPeriod(item.period) === period);
     const statementContinuous = statement && previousStatement ? statement.openingMinor === previousStatement.closingMinor : null;
     const statementMovementBalanced = statement !== null
-      && BigInt(statement.openingMinor) + BigInt(statementMovementMinor) === BigInt(statement.closingMinor);
+      && BigInt(statement.openingMinor) + movement === BigInt(statement.closingMinor);
     const balanced = adjustedOpeningDifferenceMinor === '0' && adjustedClosingDifferenceMinor === '0'
       && statementContinuous !== false && statementMovementBalanced;
     return { accountId, bookOpeningMinor, bookClosingMinor, statement, statementMovementMinor, unmatchedBankRowIds, unmatchedVoucherLines,
@@ -642,7 +655,7 @@ function reconciliationForTrial(state, trial) {
   };
 }
 
-export function companyCloseChecklist(state, period) {
+export function companyPeriodChecks(state, period) {
   const trial = companyTrialBalance(state, period);
   const previous = state.closedPeriods.at(-1);
   const next = previous ? nextPeriod(previous) : state.profile.startDate.slice(0, 7);
@@ -664,7 +677,12 @@ export function companyCloseChecklist(state, period) {
     [reconciliation.accounts.every(item => item.balanced), 'company_bank_discrepancy', '对账单、流水和账面余额核对一致',
       hasStatements ? '对账单、流水和账面余额仍有差异' : '等待银行对账单与余额核对'],
   ].map(([passed, code, label, message]) => ({ passed, code, label, message }));
-  return { period, closed, ready: !closed && checks.every(item => item.passed), nextPeriod: next, checks };
+  const checklist = { period, closed, ready: !closed && checks.every(item => item.passed), nextPeriod: next, checks };
+  return { trial, reconciliation, checklist };
+}
+
+export function companyCloseChecklist(state, period) {
+  return companyPeriodChecks(state, period).checklist;
 }
 
 function closePeriod(state, data) {

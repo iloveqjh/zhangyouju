@@ -4,6 +4,25 @@
 .company-header p { margin: 4px 0 0; }
 .company-period { min-width: 9rem; }
 .company-demo { display: inline-flex; color: var(--primary); background: var(--soft); border-radius: 5px; padding: 2px 7px; font-size: .78rem; font-weight: 700; margin-bottom: 4px; }
+.company-brief { background: var(--hero); color: var(--on-hero); border-color: var(--hero); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.company-brief-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.company-brief-head h2 { font-size: 1rem; }
+.company-brief-head span, .company-brief dt { color: var(--hero-emphasis); font-size: .86rem; }
+.company-brief > strong { display: block; margin-top: 3px; font-size: clamp(1.78rem, 6.8vw, 2.1rem); line-height: 1.25; letter-spacing: -.025em; }
+.company-brief dl { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 12px; margin: 12px 0 0; border-top: 1px solid #ffffff42; }
+.company-brief dd { font-size: clamp(1rem, 3.6vw, 1.3rem); font-weight: 650; }
+.company-review .section-head { margin-bottom: 5px; }
+.company-review .list-row { padding: 9px 12px; border-radius: 9px; min-height: 44px; color: var(--primary); }
+.company-review li:first-child .list-row { background: var(--soft); font-weight: 650; }
+.company-review li:nth-child(2) { border-top: 0; }
+.company-review .list-row:hover { background: var(--soft-hover); }
+.company-review .chevron { font-size: 1.35rem; color: inherit; line-height: 1; }
+.company-voucher-list table { margin-top: 8px; }
+.company-voucher-list td:not(:first-child) { width: 1%; white-space: nowrap; }
+.company-candidates { padding: 0; margin: 0; list-style: none; }
+.company-candidates li { display: grid; gap: 4px; border-top: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
+.company-candidates li > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px; }
+.company-candidates .company-report-money { white-space: normal; }
 .company-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .company-steps { list-style: none; margin: 0; padding: 0; }
 .company-steps li + li { border-top: 1px solid var(--line); }
@@ -87,6 +106,8 @@
 }
 @media (max-width: 650px) {
   .company-period { min-width: 8.2rem; }
+  .company-brief dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .company-brief dl > div:last-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
   .company-report-periods { grid-template-columns: 1fr; }
   .company-report-table th, .company-report-table td { padding-inline: 4px; }
   .company-bank-balance dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }

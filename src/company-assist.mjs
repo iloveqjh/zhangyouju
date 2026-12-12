@@ -1,5 +1,5 @@
 import { formatMinor, parseMinor } from './core.mjs';
-import { companyBankGroupVoucherLines } from './company.mjs';
+import { COMPANY_BANK_MATCH_MAX_DAYS, companyBankGroupVoucherLines } from './company.mjs';
 
 const recognitionFlags = ['invoice-marker', 'bank-marker', 'date-found', 'amount-found', 'reference-found', 'needs-review'];
 const differenceDirections = ['above', 'below', 'equal', 'missing'];
@@ -119,7 +119,8 @@ function referenceHint(row, voucher) {
   return tokens.includes(row.externalId);
 }
 
-export function matchCompanyBankRow(company, bankRowId) {
+export function matchCompanyBankRow(company, bankRowId, page = 0) {
+  if (!Number.isSafeInteger(page) || page < 0) throw badInput('匹配候选页码无效');
   const row = company?.bankRows?.find(item => item.id === bankRowId);
   if (!row) throw badInput('未找到该银行流水');
   const rowAmount = minor(row.amountMinor);
@@ -134,8 +135,9 @@ export function matchCompanyBankRow(company, bankRowId) {
     || groups.some(group => group.bankRowIds.includes(bankRowId));
   const candidates = [];
   for (const voucher of company.vouchers ?? []) {
+    if (voucher.status === 'void') continue;
     const daysApart = Math.abs(dayNumber(voucher.date) - rowDay);
-    if (!Number.isFinite(daysApart) || daysApart > 7) continue;
+    if (!Number.isFinite(daysApart) || daysApart > COMPANY_BANK_MATCH_MAX_DAYS) continue;
     const hasReference = referenceHint(row, voucher);
     for (const [lineIndex, line] of voucher.lines.entries()) {
       if (line.accountId !== row.accountId || !['debit', 'credit'].includes(line.side)) continue;
@@ -143,7 +145,7 @@ export function matchCompanyBankRow(company, bankRowId) {
       const signedAmountEqual = signed === rowAmount;
       if (!hasReference && (!signedAmountEqual || daysApart > 3)) continue;
       const candidate = {
-        voucherId: voucher.id, lineIndex, date: voucher.date, summary: voucher.summary, status: voucher.status,
+        voucherId: voucher.id, number: voucher.number, lineIndex, date: voucher.date, summary: voucher.summary, status: voucher.status,
         amountMinor: signed.toString(), signedAmountEqual, exactDate: daysApart === 0,
         referenceHint: hasReference, posted: voucher.status === 'posted',
         available: !matched && !used.has(JSON.stringify([voucher.id, lineIndex])),
@@ -156,9 +158,11 @@ export function matchCompanyBankRow(company, bankRowId) {
   candidates.sort((a, b) => Number(b.ready) - Number(a.ready) || Number(b.available) - Number(a.available)
     || Number(b.referenceHint) - Number(a.referenceHint) || Number(b.signedAmountEqual) - Number(a.signedAmountEqual)
     || a.daysApart - b.daysApart || Number(b.posted) - Number(a.posted));
+  const pageCount = Math.max(1, Math.ceil(candidates.length / maximumCandidates));
+  if (page >= pageCount) throw badInput('候选已变化，请重新打开匹配');
   return {
     provider: 'local', bankRowId, matched, ambiguous: candidates.filter(item => item.ready).length > 1,
-    candidates: candidates.slice(0, maximumCandidates),
+    page, pageCount, total: candidates.length, candidates: candidates.slice(page * maximumCandidates, (page + 1) * maximumCandidates),
   };
 }
 

@@ -1,12 +1,12 @@
 import { createOperation, formatMinor, parseMinor, randomId } from '/src/core.mjs';
-import { applyCompanyOperation, COMPANY_BANK_MATCH_MAX_DAYS, COMPANY_BANK_MATCH_MAX_LEGS, companyBankGroupVoucherLines, companyCloseChecklist,
+import { applyCompanyOperation, COMPANY_BANK_MATCH_MAX_DAYS, COMPANY_BANK_MATCH_MAX_LEGS, companyBankGroupVoucherLines, companyPeriodChecks,
   companyBankMatchDayDistance, companyBankRowCorrectionHistory, companyProfitCarryPreview, companyReconciliation,
-  companyTrialBalance, companyVoucherReversalBlocker } from '/src/company.mjs';
+  companyVoucherReversalBlocker } from '/src/company.mjs';
 import { companyBankGroupPool, suggestCompanyBankGroups } from '/src/company-bank-suggestions.mjs';
 import { inspectCompanyBankSheet, mapCompanyBankRows, readCompanyBankFile } from '/src/company-bank-import.mjs';
 import { ACCUMULATED_RESULT_ACCOUNT, companyFinancialReports, companyReportAccountDetail } from '/src/company-reports.mjs';
 import { companyCashMovement } from '/src/company-cash-movement.mjs';
-import { compileCompanyPeriodReview } from '/src/company-period-review.mjs';
+import { companyPeriodBrief, compileCompanyPeriodReview } from '/src/company-period-review.mjs';
 import { exportJson } from '/file-export.mjs';
 import { activeVatFacts, appendCompanyOperations, appendVatFact, clearVatFormConfirmation, COMPANY_VAT_NATIONAL_FORM,
   companyTaxCompareFields, companyVatFormIssue, companyVatReviewUsable, createCompanyBackup, eligibleVatVouchers,
@@ -79,23 +79,31 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
   }
 
   function overview() {
-    const current = vouchers();
-    const recon = companyReconciliation(book(), period());
-    const bankBalance = recon.accounts.reduce((value, item) => value + BigInt(item.bookClosingMinor), 0n).toString();
-    const ready = recon.ready && book().openingConfirmed;
-    const stages = [['company-settings', '建账与期初', book().openingConfirmed ? '期初已确认' : '待确认期初'],
-      ['company-vouchers', '填制与记账', `${current.filter(voucher => voucher.status === 'posted').length} 张已记账`],
-      ['company-bank', '银行对账', ready ? '对账通过' : `${recon.unmatchedBankCount} 笔流水待匹配`],
-      ['company-close', '试算与月结', closed() ? '已结账' : '待结账'],
+    const brief = companyPeriodBrief(book(), period());
+    const { bank, monthly, vouchers: counts, openingConfirmed } = brief;
+    const status = brief.closed ? '已月结' : brief.ready ? '可月结' : '未月结';
+    const stages = [['company-settings', '建账与期初', openingConfirmed ? '期初已确认' : '待确认期初'],
+      ['company-vouchers', '填制与记账', `共 ${counts.total} 张凭证`],
+      ['company-bank', '银行对账', bank.ready && openingConfirmed ? '对账通过' : '待核对'],
+      ['company-close', '试算与月结', status],
       ['company-reports', '财务概览', '资产、负债与损益'],
-      ['company-tax', '小规模增值税底稿', closed() ? '查看申报工作台' : '月结后核对']];
-    return header(book().name, '公司账本 · CNY 人民币') + panel('本期概览', `<div class="company-metrics">
-      <div><span class="muted">银行账面余额</span><strong>${amount(bankBalance)}</strong></div>
-      <div><span class="muted">凭证</span><strong>${current.length} 张</strong></div>
-      <div><span class="muted">会计期间</span><strong>${closed() ? '已月结' : '未月结'}</strong></div></div>`) +
+      ['company-tax', '小规模增值税底稿', brief.closed ? '查看申报工作台' : '月结后核对']];
+    return header(book().name, '公司账本 · CNY 人民币') +
+      `<section class="panel company-brief" aria-label="本期概览">
+        <div class="company-brief-head"><h2>本月损益</h2><span>已记账凭证 ${counts.posted} 张</span></div>
+        <strong>${amount(monthly.resultMinor)}</strong>
+        <dl><div><dt>收入</dt><dd>${amount(monthly.revenueMinor)}</dd></div>
+          <div><dt>成本及费用</dt><dd>${amount(monthly.expenseMinor)}</dd></div>
+          <div><dt>银行账面余额</dt><dd>${openingConfirmed ? amount(bank.bookClosingMinor) : '期初待确认'}</dd></div></dl>
+      </section>
+      <section class="panel company-review" aria-label="月结助手">
+        <div class="section-head"><h2>月结助手</h2><small>本地检查 · ${status}</small></div>
+        <ul class="list">${brief.actions.map(item => `<li><button type="button" class="list-row" data-action="company-review-action" data-id="${safe(item.code)}">
+          <span class="row-main">${safe(item.label)}</span><span class="chevron" aria-hidden="true">›</span></button></li>`).join('')}</ul>
+      </section>` +
       `<div class="company-grid">${panel('本期工作', `<ol class="company-steps">${stages.map(([route, title, status]) =>
         `<li><a href="#${route}"><span>${safe(title)}</span><small class="muted">${safe(status)}</small></a></li>`).join('')}</ol>`)}
-      ${panel('凭证识别', `${note('粘贴发票或银行回单的文字，检查日期、金额和编号。识别结果需复核。')}
+      ${panel('凭证识别', `${note('粘贴发票或银行回单文字，在本机提取日期、金额和编号。')}
         ${button('粘贴凭证文本', 'company-recognize')}${recognitionResult()}`)}</div>`;
   }
 
@@ -117,10 +125,11 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
     }));
   }
 
-  function voucherEditor(voucher) {
-    const recognition = state().recognition;
-    const suggestedDate = recognition?.date?.startsWith(period()) ? recognition.date : `${period()}-01`;
+  function voucherEditor(voucher, recognition) {
+    const start = book().profile.startDate;
+    const suggestedDate = recognition?.date ?? (start.startsWith(period()) ? start : `${period()}-01`);
     return form('voucher', `${hidden('voucherId', voucher?.id ?? '')}
+      ${recognition ? hidden('recognized', 'yes') + `<p class="wide company-notice">原单金额 ${amount(recognition.amountMinor)}，请核对日期、编号和借贷分录。</p>` : ''}
       <label>凭证日期${input('date', voucher?.date ?? suggestedDate, `type="date" min="${safe(book().profile.startDate)}" required`)}</label>
       <label>业务摘要${input('summary', voucher?.summary, 'maxlength="250" required')}</label>
       <label class="wide">来源凭证编号（每行一个）<textarea name="sourceRefs" maxlength="5000">${safe(voucher?.sourceRefs?.join('\n') ?? recognition?.reference)}</textarea></label>
@@ -128,10 +137,15 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
   }
 
   function voucherView() {
-    const rows = vouchers().map(voucher => [safe(voucher.date), safe(voucher.number ?? '—'), safe(voucher.summary),
+    const current = vouchers();
+    const pending = current.filter(item => item.status === 'draft' || item.status === 'approved');
+    const onlyPending = state().pendingVouchers && pending.length > 0;
+    const rows = (onlyPending ? pending : current).map(voucher => [
+      `<span class="company-account-label">${safe(voucher.summary)}<small>${safe(voucher.date)}${voucher.number ? ' · ' + safe(voucher.number) : ''}</small></span>`,
       safe(voucherStates[voucher.status]), button('查看', 'company-view-voucher', voucher.id)]);
-    return header('记账凭证', book().name) + panel('凭证清单', `${!closed() ? button('新建凭证', 'company-new-voucher', '', true) : note('本期凭证已随月结锁定。')}
-      ${rows.length ? table(['日期', '凭证号', '摘要', '状态', '明细'], rows) : note('本期还没有凭证。')}`);
+    const filter = pending.length ? button(onlyPending ? '显示全部凭证' : `只看未记账（${pending.length}）`, 'company-toggle-pending') : '';
+    return header('记账凭证', book().name) + panel('凭证清单', `${!closed() ? actions(button('新建凭证', 'company-new-voucher', '', true), filter) : note('本期凭证已随月结锁定。')}
+      ${rows.length ? `<div class="company-report-table company-voucher-list">${table(['凭证', '状态', '明细'], rows)}</div>` : note('本期还没有凭证。')}`);
   }
 
   function voucherDetails(voucher) {
@@ -309,11 +323,14 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
     const individual = new Map(book().matches.map(match => [match.bankRowId, match]));
     const corrected = new Set(book().operations.filter(operation => operation.type === 'bank.correct').map(operation => operation.data.bankRowId));
     const voucherNumbers = new Map(book().vouchers.map(voucher => [voucher.id, voucher.number]));
-    const rows = bankRows().map(row => {
+    const current = bankRows();
+    const pending = state().pendingBank && recon.unmatchedBankCount > 0;
+    const visible = pending ? current.filter(row => !groupByRow.has(row.id) && !individual.has(row.id)) : current;
+    const rows = visible.map(row => {
       const group = groupByRow.get(row.id);
       const match = individual.get(row.id);
       const action = group ? `${group.feeLine ? '已匹配含手续费' : '已匹配'} · ${button('查看组合', 'company-bank-group-view', group.id)}`
-        : match ? `已匹配 · ${safe(voucherNumbers.get(match.voucherId))}${closed() ? '' : ` ${button('撤销匹配', 'company-unmatch', row.id)}`}`
+        : match ? `已匹配 · ${button(voucherNumbers.get(match.voucherId), 'company-view-voucher', match.voucherId)}${closed() ? '' : ` ${button('撤销匹配', 'company-unmatch', row.id)}`}`
         : `<div class="company-bank-actions">${button('查看匹配', 'company-match', row.id)}${!closed() ?
           button('组合匹配', 'company-bank-group', row.id) + button('更正流水', 'company-bank-correct', row.id) : ''}</div>`;
       const history = corrected.has(row.id) ? button('查看更正记录', 'company-bank-correction-history', row.id) : '';
@@ -321,23 +338,52 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
       return [`<span class="company-account-label">${safe(row.externalId)}<small>${safe(row.date)} · ${safe(row.description)}</small>${source}</span>`,
         `<span class="company-report-money">${amount(row.amountMinor)}</span>`, action + history];
     });
-    return header('银行对账', book().name) + panel('账证核对', `<p>${recon.ready ? '对账通过' : '待完成对账'} · ${recon.unmatchedBankCount} 笔银行流水待匹配 · ${recon.unmatchedVoucherCount} 条账簿分录待匹配</p>
-      ${bankBalanceSummary(recon)}${!closed() ? actions(button('导入银行流水', 'company-import-bank', '', true), button('录入对账单余额', 'company-statement')) : ''}`) +
+    const filter = recon.unmatchedBankCount ? button(pending ? '显示全部流水' : '只看待匹配流水', 'company-toggle-bank') : '';
+    const summary = !book().openingConfirmed ? '请先确认期初余额' : recon.ready ? '对账通过' : '待完成对账';
+    return header('银行对账', book().name) + panel('账证核对', `<p>${summary} · ${recon.unmatchedBankCount} 笔银行流水待匹配 · ${recon.unmatchedVoucherCount} 条账簿分录待匹配</p>
+      ${bankBalanceSummary(recon)}${!closed() ? actions(button('导入银行流水', 'company-import-bank', '', true), button('录入对账单余额', 'company-statement'),
+        recon.unmatchedVoucherCount ? button('查看待匹配分录', 'company-unmatched-lines', '0') : '') : ''}`) +
       bankTiming(recon) + bankDifferences(recon) +
-      panel('银行流水', rows.length ? `<div class="company-report-table company-bank-table">${table(['银行流水', '金额', '核对'], rows)}</div>` : note('本期还没有银行流水。'));
+      panel('银行流水', rows.length ? `${filter}<div class="company-report-table company-bank-table">${table(['银行流水', '金额', '核对'], rows)}</div>` : note('本期还没有银行流水。'));
   }
 
-  function bankMatchDialog(rowId) {
-    const result = matchCompanyBankRow(book(), rowId);
+  function unmatchedLines(page) {
+    const { accounts: banks } = companyReconciliation(book(), period());
+    const refs = banks.flatMap(account => account.unmatchedVoucherLines);
+    const byId = new Map(vouchers().map(voucher => [voucher.id, voucher]));
+    const start = page * 30;
+    const rows = refs.slice(start, start + 30).map(({ voucherId, lineIndex }) => {
+      const voucher = byId.get(voucherId);
+      const line = voucher.lines[lineIndex];
+      return [`<span class="company-account-label">${safe(voucher.number)} · 第 ${lineIndex + 1} 行
+        <small>${safe(voucher.date)} · ${safe(voucher.summary)}</small></span>`,
+        `<span class="company-account-label">${reportAccountValue(line.side === 'debit' ? line.amountMinor : '-' + line.amountMinor)}
+          <small>${safe(accountName(line.accountId))}</small></span>`, button('查看凭证', 'company-view-voucher', voucherId)];
+    });
+    return `<p>${safe(period())} · 共 ${refs.length} 条，流入为正，流出为负。</p>
+      <div class="company-report-table">${table(['已记账凭证', '银行分录', '来源'], rows)}</div>
+      ${actions(page > 0 ? button('上一页', 'company-unmatched-lines', String(page - 1)) : '',
+        start + 30 < refs.length ? button('下一页', 'company-unmatched-lines', String(page + 1)) : '')}`;
+  }
+
+  function bankMatchDialog(rowId, page = 0) {
+    const result = matchCompanyBankRow(book(), rowId, page);
     const row = bankRows().find(item => item.id === rowId);
-    const eligible = result.candidates.filter(candidate => candidate.ready);
+    const eligible = result.candidates.flatMap((candidate, index) => candidate.ready ? [[
+      JSON.stringify([candidate.voucherId, candidate.lineIndex]),
+      `C${index + 1} · ${candidate.number} · 第 ${candidate.lineIndex + 1} 行 · ${candidate.summary}`,
+    ]] : []);
+    const turn = (title, index) => button(title, 'company-match-page', JSON.stringify([rowId, index]));
     return `<p>${safe(row.externalId)} · ${safe(row.date)} · ${amount(row.amountMinor)}</p>
       ${note(result.ambiguous ? '多条凭证分录符合硬性条件，请按原始资料核对。' : '本地规则核对银行科目、收支方向、日期和金额，需要手动确认。')}
-      ${result.candidates.length ? table(['凭证日期', '摘要', '分录金额', '本地建议'], result.candidates.map(candidate =>
-        [safe(candidate.date), safe(candidate.summary), reportAccountValue(candidate.amountMinor), safe(candidate.reason)])) : note('没有找到候选分录。请核对原始流水及凭证日期、金额。')}
-      ${eligible.length && !closed() ? form('match', `${hidden('bankRowId', rowId)}<label class="wide">确认匹配分录${select('candidate', [['', '请选择'], ...eligible.map(candidate => [
-        JSON.stringify([candidate.voucherId, candidate.lineIndex]), `${candidate.summary} · 第 ${candidate.lineIndex + 1} 行`,
-      ])])}</label>${actions(submit('确认匹配'))}`) : ''}
+      ${result.candidates.length ? `<ol class="company-candidates">${result.candidates.map((candidate, index) => `<li>
+        <div><strong>C${index + 1} · ${safe(candidate.number ?? voucherStates[candidate.status])} · 第 ${candidate.lineIndex + 1} 行</strong>
+          ${reportAccountValue(candidate.amountMinor)}</div>
+        <small>${safe(candidate.date)}</small><span>${safe(candidate.summary)}</span><small>${safe(candidate.reason)}</small></li>`).join('')}</ol>`
+        : note('没有找到候选分录。请核对原始流水及凭证日期、金额。')}
+      ${result.pageCount > 1 ? actions(page ? turn('上一页', page - 1) : '', `第 ${page + 1} / ${result.pageCount} 页 · 共 ${result.total} 条`,
+        page + 1 < result.pageCount ? turn('下一页', page + 1) : '') : ''}
+      ${eligible.length && !closed() ? form('match', `${hidden('bankRowId', rowId)}<label class="wide">确认匹配分录${select('candidate', [['', '请选择'], ...eligible])}</label>${actions(submit('确认匹配'))}`) : ''}
       ${!closed() && !result.matched ? actions(button('组合匹配', 'company-bank-group', rowId)) : ''}${assistantPanel('matching', result)}`;
   }
 
@@ -475,8 +521,7 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
   }
 
   function closeView() {
-    const trial = companyTrialBalance(book(), period());
-    const checklist = companyCloseChecklist(book(), period());
+    const { trial, checklist } = companyPeriodChecks(book(), period());
     const reopenAllowed = book().closedPeriods.at(-1) === period();
     const reopens = book().operations.filter(operation => operation.type === 'period.reopen' && operation.data.period === period());
     return header('试算与月结', book().name) + panel('月结检查', `<div class="company-notice"><strong>${closed() ? '本期已月结' : '本期未月结'}</strong></div>
@@ -694,7 +739,7 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
         ${draft.vatReductionDetail.map(row => `<p>减免税申报明细 · ${safe(row.code)} · 本期实际抵减 ${amount(row.appliedMinor)}</p>`).join('')}
       </details>${actions(button('下载底稿 JSON', 'company-export-tax'))}`) + panel('预填对比与差额', difference.rows.length ?
       `<p class="muted">${book().profile.demo ? '合成预填' : '手工录入预填'} · 差额 = 底稿减预填 · 本地规则解释</p>
-       <div class="company-variances">${difference.rows.map(row => `<article class="company-variance"><h3>${safe(row.label)}</h3>
+       <div class="company-variances">${difference.rows.map((row, index) => `<article class="company-variance"><h3>${safe(row.label)}</h3><small>复核编号 F${index + 1}</small>
          <dl><div><dt>底稿</dt><dd>${amount(row.amountMinor)}</dd></div><div><dt>预填</dt><dd>${amount(row.officialMinor)}</dd></div>
          <div><dt>差额</dt><dd>${amount(row.deltaMinor)}</dd></div></dl><p>${safe(row.guidance)}</p></article>`).join('')}</div>
        ${assistantPanel('difference', difference)}` : note('录入电子税务局预填数字后，可以查看逐栏差额。'));
@@ -723,17 +768,24 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
   function recognitionResult() {
     const result = state().recognition;
     if (!result) return '';
+    const otherPeriod = result.date && !result.date.startsWith(period());
+    const beforeStart = result.date && result.date < book().profile.startDate;
     return `<div class="company-detail"><h3>本地识别结果</h3>
       <p>${safe(evidenceTypes[result.kind])} · ${safe(result.date ?? '日期待核对')} · ${amount(result.amountMinor)}</p>
       <p class="company-evidence">编号 ${safe(result.reference ?? '待核对')}</p>
       ${result.issues.length ? `<ul>${result.issues.map(issue => `<li>${safe(issue)}</li>`).join('')}</ul>` : ''}
-      ${!closed() ? button('填制凭证', 'company-new-voucher') : ''}${assistantPanel('recognition', result)}</div>`;
+      ${beforeStart ? note('凭证日期早于建账日，请核对原件。') : otherPeriod ? note('凭证日期与本期不符，请先切换会计期间。') : ''}
+      ${actions(!closed() && !otherPeriod && !beforeStart ? button('填制凭证', 'company-recognized-voucher') : '',
+        button('清除结果', 'company-clear-recognition'))}${assistantPanel('recognition', result)}</div>`;
   }
 
   function assistantPanel(task, result) {
+    if (location.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+      || globalThis.Capacitor?.getPlatform?.() === 'android') return '';
     const dto = previewCompanyAssistantRequest(task, result);
+    if (task === 'matching' && !dto.candidates.some(item => item.available)) return '';
     return `<details class="company-detail company-assist"><summary>可选 AI 建议</summary>
-      <p class="muted">只有配置了 AI 的本机服务才能调用。明确同意后发送下列标记，原始文本、日期、金额和编号保留在本机。</p>
+      <p class="muted">仅在本机服务已配置 OpenAI 时可用。只发送下列标记，原文、日期、金额和原始编号留在本机。</p>
       <pre class="company-output">${safe(JSON.stringify(dto, null, 2))}</pre>
       ${form('ai', `${hidden('dto', JSON.stringify(dto))}<label class="wide company-check"><input type="checkbox" name="consent" required>同意将上面的标记发送给 AI 服务</label>
         ${actions(submit('请求 AI 建议'))}<output class="wide company-ai-output" role="status"></output>`)}</details>`;
@@ -802,13 +854,21 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
 
   async function requestAssistant(element, fields, data) {
     if (!fields.has('consent')) throw new Error('请确认是否发送预览中列出的标记。');
-    const response = await fetch('/v1/company-assist', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ consent: true, dto: JSON.parse(data.dto) }) });
-    const result = await response.json();
+    element.elements.consent.checked = false;
+    element.querySelector('output').textContent = '';
+    let response;
+    let result;
+    try {
+      response = await fetch('/v1/company-assist', { method: 'POST', cache: 'no-store', mode: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ consent: true, dto: JSON.parse(data.dto) }) });
+      result = await response.json();
+    } catch {
+      throw new Error('无法连接本机 AI 服务，仍可在本机核对。');
+    }
     if (!response.ok) throw new Error(result.error?.code === 'not_found' ? '本机 AI 尚未启用。可以继续使用本地辅助。'
       : (result.error?.message ?? 'AI 建议暂不可用。'));
-    element.querySelector('output').textContent = `OpenAI 建议${result.selectedCode ? ` · ${result.selectedCode}` : ''} · ${result.message}`;
-    element.elements.consent.checked = false;
+    const target = result.task === 'recognition' || result.selectedCode === 'none' ? '' : ' · ' + result.selectedCode;
+    element.querySelector('output').textContent = `OpenAI 建议${target} · ${result.message}`;
   }
 
   async function submitForm(element, fields, data) {
@@ -878,6 +938,7 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
         const sourceRefs = data.sourceRefs.split('\n').map(ref => ref.trim()).filter(Boolean);
         await send(data.voucherId ? 'voucher.update' : 'voucher.draft', { date: data.date, summary: data.summary, lines,
           sourceRefs, ...(data.voucherId ? { voucherId: data.voucherId } : {}) });
+        if (fields.has('recognized')) delete state().recognition;
         state().period = data.date.slice(0, 7);
         location.hash = 'company-vouchers';
         return '凭证草稿已保存。';
@@ -894,6 +955,7 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
       case 'voucher-transition':
         if (!['approve', 'post', 'reject', 'void'].includes(data.transition)) throw new Error('凭证操作无效。');
         await send(`voucher.${data.transition}`, { voucherId: data.voucherId });
+        if (['post', 'void'].includes(data.transition)) state().pendingVouchers = false;
         return '凭证状态已更新。';
       case 'statement':
         await send('bank.statement', { accountId: data.accountId, period: period(), reference: data.reference,
@@ -993,9 +1055,31 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
     const { action, id } = control.dataset;
     const voucher = book().vouchers.find(item => item.id === id);
     switch (action) {
+      case 'company-review-action': {
+        const target = companyPeriodBrief(book(), period()).actions.find(item => item.code === id);
+        if (!target) throw new Error('待办状态已变化，请重新查看本期工作。');
+        state().period = target.period;
+        state().pendingVouchers = target.code === 'company_pending_voucher';
+        state().pendingBank = target.code === 'company_bank_unmatched';
+        location.hash = target.route;
+        break;
+      }
+      case 'company-toggle-pending':
+        state().pendingVouchers = !state().pendingVouchers;
+        return { render: true };
+      case 'company-toggle-bank':
+        state().pendingBank = !state().pendingBank;
+        return { render: true };
+      case 'company-unmatched-lines':
+        openDialog('待匹配分录', unmatchedLines(Number(id)));
+        break;
+      case 'company-clear-recognition':
+        delete state().recognition;
+        return { render: true };
+      case 'company-recognized-voucher':
       case 'company-new-voucher':
         if (closed()) throw new Error('当前会计期间已月结。请切换到尚未结账的期间。');
-        openDialog('新建凭证', voucherEditor());
+        openDialog('新建凭证', voucherEditor(undefined, action === 'company-recognized-voucher' ? state().recognition : undefined));
         break;
       case 'company-view-voucher':
         openDialog('凭证明细', voucherDetails(voucher));
@@ -1054,6 +1138,9 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
         break;
       case 'company-match':
         openDialog('核对流水匹配', bankMatchDialog(id));
+        break;
+      case 'company-match-page':
+        openDialog('核对流水匹配', bankMatchDialog(...JSON.parse(id)));
         break;
       case 'company-bank-correct':
         openDialog('更正银行流水', bankCorrectionEditor(id));
@@ -1139,7 +1226,16 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
 
   const pages = { 'company-overview': overview, 'company-vouchers': voucherView, 'company-bank': bankView,
     'company-close': closeView, 'company-reports': reportsView, 'company-tax': taxView, 'company-settings': settings };
-  return { createForm, render: route => `<div class="company-page">${pages[route]()}</div>`,
-    setPeriod: value => { if (/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/u.test(value) && value >= book().profile.startDate.slice(0, 7)) state().period = value; },
-    click, filterBankGroup, submit: submitForm };
+  function render(route) {
+    if (route !== 'company-vouchers') state().pendingVouchers = false;
+    if (route !== 'company-bank') state().pendingBank = false;
+    return `<div class="company-page">${pages[route]()}</div>`;
+  }
+  function setPeriod(value) {
+    if (!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/u.test(value) || value < book().profile.startDate.slice(0, 7)) return;
+    state().period = value;
+    state().pendingVouchers = false;
+    state().pendingBank = false;
+  }
+  return { createForm, render, setPeriod, click, filterBankGroup, submit: submitForm };
 }
