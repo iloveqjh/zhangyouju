@@ -37,6 +37,17 @@ function openOptionalCompanyBackup(host) {
 
 async function run() {
   const mcp = process.argv.includes('--mcp');
+  if (process.argv.includes('--remote-mcp')) {
+    if (mcp) throw new Error('--mcp 和 --remote-mcp 需分别启动。');
+    const host = env.LEDGER_HOST || '127.0.0.1';
+    if (!['127.0.0.1', '::1'].includes(host)) throw new Error('远程 MCP 仅允许本机监听，请在独立域名配置 HTTPS 反向代理。');
+    const { createRemoteMcpServer } = await import('./src/remote-mcp.mjs');
+    const server = createRemoteMcpServer({
+      path: databasePath, env,
+      logError: error => console.error('MCP request failed (' + (error.code || error.name) + ')'),
+    });
+    return listen(server, host, parsePort('4174'), 'Ledger remote MCP');
+  }
   if (!mcp && databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
   const store = openStore(databasePath, { readOnly: mcp });
   if (mcp) {
@@ -65,8 +76,7 @@ async function run() {
   }
 
   const host = env.LEDGER_HOST || '127.0.0.1';
-  const port = Number(env.LEDGER_PORT || '4173');
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('LEDGER_PORT is invalid.');
+  const port = parsePort('4173');
   const proxyHosts = (env.LEDGER_ALLOWED_HOSTS || '').split(',').map(item => item.trim()).filter(Boolean);
   if (!['0.0.0.0', '::'].includes(host)) proxyHosts.push(host.includes(':') ? `[${host}]` : host);
   const companyBackup = openOptionalCompanyBackup(host);
@@ -85,10 +95,20 @@ async function run() {
     companyBackup?.vault.close();
     store.close();
   });
+  listen(server, host, port, 'Ledger');
+}
+
+function parsePort(defaultPort) {
+  const port = Number(env.LEDGER_PORT || defaultPort);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('LEDGER_PORT is invalid.');
+  return port;
+}
+
+function listen(server, host, port, label) {
   server.listen(port, host, () => {
     const address = server.address();
     const hostname = address.family === 'IPv6' ? `[${address.address}]` : address.address;
-    console.log(`Ledger → http://${hostname}:${address.port}`);
+    console.log(`${label} → http://${hostname}:${address.port}`);
   });
   process.on('SIGINT', () => server.close());
   process.on('SIGTERM', () => server.close());

@@ -10,6 +10,7 @@ import { MAX_COMPANY_BACKUP_BYTES } from './company-cloud-backup.mjs';
 import { MAX_SYNC_BODY_BYTES } from './local.mjs';
 import { monthlyBrief, PERIOD_PATTERN } from './assistant.mjs';
 import { configuredProviders, ProviderError, routeAssistantQuestion } from './providers.mjs';
+import { handleReceiptOcr } from './receipt-ocr.mjs';
 
 const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 const memberRoles = ['owner', 'editor', 'viewer'];
@@ -47,6 +48,14 @@ const publicPaths = new Map([
   ['/brief-grants.mjs', 'public/brief-grants.mjs'],
   ['/assistant.css', 'public/assistant.css'],
   ['/src/assistant.mjs', 'src/assistant.mjs'],
+  ['/src/agent.mjs', 'src/agent.mjs'],
+  ['/src/memory.mjs', 'src/memory.mjs'],
+  ['/src/watch.mjs', 'src/watch.mjs'],
+  ['/src/receipts.mjs', 'src/receipts.mjs'],
+  ['/watch-view.mjs', 'public/watch-view.mjs'],
+  ['/receipt-view.mjs', 'public/receipt-view.mjs'],
+  ['/watch.css', 'public/watch.css'],
+  ['/receipt.css', 'public/receipt.css'],
   ['/style.css', 'public/style.css'],
   ['/import-layout.css', 'public/import-layout.css'],
   ['/company.css', 'public/company.css'],
@@ -360,7 +369,7 @@ function queryInteger(raw, fallback, minimum, maximum, field) {
   return value;
 }
 
-async function readJson(request, sizeLimit = maxBodyBytes) {
+export async function readJson(request, sizeLimit = maxBodyBytes) {
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new PlatformError(415, 'unsupported_media_type', '请求须使用 application/json');
   }
@@ -401,7 +410,7 @@ function responseHeaders(response) {
   response.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 }
 
-function json(response, status, data) {
+export function json(response, status, data) {
   response.statusCode = status;
   response.setHeader('content-type', 'application/json; charset=utf-8');
   response.end(JSON.stringify(data));
@@ -480,7 +489,7 @@ export function createHttpServer({ store, bootstrapToken, hosts = [], assistantO
     const controller = new AbortController();
     response.once('close', () => controller.abort());
     try {
-      const route = await routeAssistantQuestion(input, { ...assistantOptions, signal: controller.signal });
+      const route = await routeAssistantQuestion(input, { ...assistantOptions, agent: true, signal: controller.signal });
       return json(response, 200, route);
     } catch (error) {
       if (error instanceof ProviderError) {
@@ -539,12 +548,14 @@ export function createHttpServer({ store, bootstrapToken, hosts = [], assistantO
   }
 
   async function handle(request, response) {
-    responseHeaders(response);
     const url = requestUrl(request, allowedHosts);
     const { pathname } = url;
     const { method } = request;
     const token = readBearer(request.headers.authorization);
 
+    if (pathname === '/v1/receipts/ocr') return handleReceiptOcr(request, response, {
+      sameOrigin: isSameLoopbackOrigin(request, server.address()), hasQuery: Boolean(url.search),
+    });
     if (pathname === '/v1/assistant/route' || pathname === '/v1/assistant/providers') return handleAssistant(request, response, url);
     if (pathname === '/v1/company-assist') return handleCompanyAssistant(request, response);
     const companyBackup = /^\/v1\/company-backups\/([^/]+)\/(list|save|restore)$/u.exec(pathname);
@@ -613,7 +624,15 @@ export function createHttpServer({ store, bootstrapToken, hosts = [], assistantO
     return response.end(method === 'HEAD' ? undefined : content);
   }
 
-  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000 }, (request, response) => {
+  const server = createJsonServer(handle, logError);
+  return server;
+}
+
+// The remote MCP listener shares body limits and response protections only.
+// It never delegates to the application router (including admin and sync APIs).
+export function createJsonServer(handle, logError = () => {}) {
+  return createServer({ requestTimeout: 30_000, headersTimeout: 10_000 }, (request, response) => {
+    responseHeaders(response);
     handle(request, response).catch(error => {
       if (response.headersSent) return response.destroy();
       if (error instanceof PlatformError || error instanceof LedgerError) {
@@ -625,7 +644,6 @@ export function createHttpServer({ store, bootstrapToken, hosts = [], assistantO
       return json(response, 500, { error: '服务暂时无法完成请求', code: 'internal_error' });
     });
   });
-  return server;
 }
 
 const periodProperties = {

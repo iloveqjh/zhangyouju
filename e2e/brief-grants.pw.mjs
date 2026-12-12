@@ -64,6 +64,9 @@ test('所有者授权一个月的汇总，令牌仅展示一次，撤销后停�
   await expect(row.locator('img')).toHaveCount(0);
   await expect(row).toContainText('2026-10 · 只读月报 · 有效');
   await expect(row).toContainText('到期时间');
+  await row.getByText('远程 MCP 配置').click();
+  await expect(row.getByLabel('月报授权 ID')).toHaveValue(grants[0].id);
+  await expect(row.getByLabel('账本 ID')).toHaveValue(base.split('/').at(-1));
   await expect(field).toHaveCount(0);
   expect(await originalField.evaluate(input => input.value === '')).toBe(true);
   expect(await page.evaluate(value => [document.body.innerHTML, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]

@@ -127,7 +127,11 @@ export async function openBriefGrants({ workspaceId, workspaceName, token, openD
       item.innerHTML = `<div class="list-row"><div class="row-main"><strong>${safe(grant.label)}</strong>
         <small>${safe(grant.period)} · 只读月报 · ${state}</small>
         <small>到期时间 ${clock.format(new Date(grant.expiresAt))}</small></div>
-        ${state === '有效' ? '<button class="button">撤销</button>' : ''}</div>`;
+        ${state === '有效' ? '<button class="button">撤销</button>' : ''}</div>
+        ${state === '有效' ? `<details><summary>远程 MCP 配置</summary>
+          <label>账本 ID<input readonly value="${safe(workspaceId)}"></label>
+          <label>月报授权 ID<input readonly value="${safe(grant.id)}"></label>
+          <small>用于绑定自托管服务。请勿把同步令牌或月报令牌交给模型。</small></details>` : ''}`;
       list.append(item);
       const revoke = item.querySelector('button');
       if (!revoke) continue;
