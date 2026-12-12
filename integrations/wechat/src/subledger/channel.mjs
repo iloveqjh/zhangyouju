@@ -2,6 +2,8 @@ import { applyOperations, createWorkspace, formatMinor, parseMinor } from '../..
 import { previousMonth } from '../../../../src/assistant.mjs'
 import { parseAgentTurn, resolveAgentTask, runLedgerAgent } from '../../../../src/agent.mjs'
 
+const merchantKey = text => text.normalize('NFKC').trim().toLowerCase()
+
 function entry(id, kind, date, merchant, amountMinor, categoryId) {
   return { id, type: 'transaction.add', data: {
     kind, date, merchant, amountMinor, accountId: 'cash',
@@ -64,8 +66,11 @@ export function openChannel({ identity, storage, day }) {
       const suggested = probable?.id || (kind === 'expense' && /午餐|晚餐|早餐|食堂|午饭|晚饭/u.test(merchant)
         ? 'expense-campus-meals' : kind + '-uncategorized')
       const index = Math.max(0, options.findIndex(item => item.id === suggested))
-      pending = { raw, snapshot, kind, date, merchant, amountMinor: parseMinor(amount), options }
-      return { draft: { kind: kind === 'expense' ? '支出' : '收入', date, merchant, amount, index,
+      const amountMinor = parseMinor(amount)
+      const duplicate = snapshot.transactions.some(tx => tx.date === date && tx.kind === kind
+        && tx.amountMinor === amountMinor && merchantKey(tx.merchant) === merchantKey(merchant))
+      pending = { raw, snapshot, kind, date, merchant, amountMinor, options, duplicate }
+      return { draft: { kind: kind === 'expense' ? '支出' : '收入', date, merchant, amount, index, duplicate,
         categories: options.map(category => category.name) } }
     }
     if (!parsed || !['overview', 'income', 'spending', 'compare', 'focusCompare', 'focusPrevious', 'refunds'].includes(parsed.intent)) {
@@ -95,7 +100,7 @@ export function openChannel({ identity, storage, day }) {
       result.amountMinor ?? result.delta?.expenseMinor ?? item?.amountMinor ?? result.current[field]) }
   }
 
-  function confirm(index) {
+  function confirm(index, allowDuplicate = false) {
     check()
     if (!pending || !Number.isInteger(index) || !pending.options[index]) throw new Error('请重新生成并核对草稿。')
     const { raw, snapshot, kind, date, merchant, amountMinor, options } = pending
@@ -103,6 +108,7 @@ export function openChannel({ identity, storage, day }) {
       pending = undefined
       throw new Error('日期或账本已变化，请重新核对。')
     }
+    if (pending.duplicate && allowDuplicate !== true) throw new Error('这笔可能重复，请核对后勾选确认。')
     if (snapshot.revision >= 500) throw new Error('演示账本已满，未写入。')
     const op = entry('local-' + snapshot.revision, kind, date, merchant, amountMinor, options[index].id)
     const next = applyOperations(snapshot, [op])

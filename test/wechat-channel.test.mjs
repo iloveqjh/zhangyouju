@@ -65,3 +65,32 @@ test('会话失效、返回、存储故障、写入冲突和跨日均无法误�
   f.data.set([...f.data.keys()][0], 'bad data');
   assert.throws(() => f.connect().ask('记一笔 早餐 1'), /停止写入/);
 });
+
+test('同一商户同日同向同额需明确确认是另一笔，取消、重试和切账不继承勾选', () => {
+  const f = setup();
+  const a = f.login('sample-a', 1);
+  const input = '记一笔 CofFee 18.70';
+  const first = a.ask(input).draft;
+  assert.equal(first.duplicate, false);
+  a.confirm(first.index);
+  const second = a.ask('记一笔 Ｃｏｆｆｅｅ 18.7').draft;
+  assert.equal(second.duplicate, true);
+  assert.throws(() => a.confirm(second.index), /重复/);
+  assert.throws(() => a.confirm(second.index, 'true'), /重复/);
+  a.cancel();
+  assert.equal(a.ask('本月支出').amount, '95.00');
+  a.ask(input);
+  a.confirm(second.index, true);
+  assert.throws(() => a.confirm(second.index, true), /草稿/);
+  assert.equal(a.ask('本月支出').amount, '113.70');
+  a.ask(input);
+  assert.throws(() => a.confirm(second.index), /重复/);
+  assert.equal(a.ask('记一笔收入 Coffee 18.70').draft.duplicate, false);
+  assert.equal(a.ask('记一笔 Coffee 18.71').draft.duplicate, false);
+  assert.equal(a.ask('记一笔 CoffeeB 18.70').draft.duplicate, false);
+  f.setDay('2026-12-13');
+  assert.equal(a.ask(input).draft.duplicate, false);
+  f.setDay('2026-12-12');
+  const b = f.login('sample-b', 2);
+  assert.equal(b.ask(input).draft.duplicate, false);
+});

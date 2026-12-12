@@ -5,11 +5,11 @@
       <button class="quiet" @tap="leave">退出账本</button>
     </view>
     <template v-if="available">
-      <view class="composer">
-        <input v-model="question" maxlength="200" confirm-type="send" placeholder="记一笔 午餐 18，或问本月支出" @confirm="send" />
-        <button class="main" @tap="send">发送</button>
+      <view v-if="!draft" class="composer">
+        <input v-model="question" maxlength="200" confirm-type="send" placeholder="记一笔 午餐 18，或问本月支出" @confirm="send($event.detail.value)" />
+        <button class="main" @tap="send(question)">发送</button>
       </view>
-      <view class="topics">
+      <view v-if="!draft" class="topics">
         <button @tap="run('本月支出')">本月支出</button>
         <button @tap="run('和上月比')">与上月比</button>
         <button @tap="run('最近三个月餐饮支出')">近三月餐饮</button>
@@ -23,9 +23,15 @@
         <picker :range="draft.categories" :value="draft.index" @change="select">
           <view class="category">分类　{{ draft.categories[draft.index] }}　›</view>
         </picker>
+        <view v-if="draft.duplicate" class="duplicate">
+          <text class="alert">今天已有同商户、同方向、同金额的记录。</text>
+          <checkbox-group @change="acceptDuplicate">
+            <label><checkbox value="another" color="#54398c" :checked="another" />我已核对，这是另一笔</label>
+          </checkbox-group>
+        </view>
         <view class="buttons">
           <button @tap="cancel">取消</button>
-          <button class="main" @tap="save">确认记账</button>
+          <button class="main" :disabled="draft.duplicate && !another" @tap="save">确认记账</button>
         </view>
       </view>
       <view v-if="result" class="box">
@@ -57,6 +63,7 @@ const bookLabel = ref('演示账本')
 const question = ref('')
 const result = ref(null)
 const draft = ref(null)
+const another = ref(false)
 const available = ref(false)
 const error = ref('')
 const feedback = ref('')
@@ -71,6 +78,7 @@ function reset() {
   channel?.close()
   channel = undefined
   available.value = false
+  another.value = false
   question.value = error.value = feedback.value = ''
   result.value = draft.value = null
   bookLabel.value = '演示账本'
@@ -95,6 +103,8 @@ onShow(() => {
   } catch (e) { error.value = e.message }
 })
 function run(input) {
+  if (!channel || draft.value) return
+  another.value = false
   question.value = feedback.value = error.value = ''
   result.value = draft.value = null
   limit.value = 20
@@ -104,21 +114,27 @@ function run(input) {
     else result.value = turn
   } catch (e) { error.value = e.message }
 }
-function send() {
-  if (question.value.trim()) run(question.value.trim())
+function send(value) {
+  if (typeof value === 'string' && value.trim()) run(value.trim())
+}
+function acceptDuplicate(event) {
+  if (draft.value?.duplicate) another.value = event.detail.value.includes('another')
 }
 function select(event) {
   if (draft.value) draft.value.index = Number(event.detail.value)
 }
 function cancel() {
+  if (!channel || !draft.value) return
   channel.cancel()
+  draft.value = null
   run('本月支出')
 }
 function save() {
   if (!draft.value) return
   const kind = draft.value.kind
-  try { channel.confirm(draft.value.index) }
+  try { channel.confirm(draft.value.index, another.value) }
   catch (e) { error.value = e.message; return }
+  draft.value = null
   run(kind === '收入' ? '本月收入' : '本月支出')
   feedback.value = '已保存到本机演示账本'
 }
@@ -140,4 +156,6 @@ function save() {
 .line { display: block; margin: 12rpx 0; }
 .category { margin: 25rpx 0; background: #f7f5fa; padding: 22rpx; border-radius: 15rpx; }
 .buttons button { flex: 1; }
+.buttons button[disabled] { color: #655d73; background: #eeeaf4; }
+.duplicate label { display: flex; align-items: center; min-height: 88rpx; margin-bottom: 20rpx; }
 </style>

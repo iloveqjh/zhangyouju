@@ -21,7 +21,7 @@ const error = ref('')
 onShow(revoke)
 function enter(book) {
   error.value = ''
-  if (typeof BigInt !== 'function' || !Object.hasOwn || !Array.prototype.at || !String.prototype.normalize) {
+  if (typeof BigInt !== 'function' || !Array.prototype.flatMap || !Object.fromEntries || !String.prototype.normalize) {
     error.value = '当前运行环境无法精确计算，请更新微信或使用独立应用。'
     return
   }
