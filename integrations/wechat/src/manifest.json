@@ -1,0 +1,26 @@
+{
+  "name": "小粤记账试用",
+  "appid": "__UNI__LEDGER",
+  "versionName": "0.1.0",
+  "versionCode": 1,
+  "transformPx": false,
+  "mp-weixin": {
+    "appid": "touristappid",
+    "setting": {
+      "urlCheck": true,
+      "es6": false,
+      "minified": true
+    },
+    "optimization": {
+      "subPackages": true
+    }
+  },
+  "uniStatistics": {
+    "enable": false
+  },
+  "h5": {
+    "router": {
+      "mode": "hash"
+    }
+  }
+}

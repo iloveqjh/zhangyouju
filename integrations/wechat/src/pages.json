@@ -1,0 +1,29 @@
+{
+  "pages": [
+    {
+      "path": "pages/index",
+      "style": {
+        "navigationBarTitleText": "小粤 · 记账试用"
+      }
+    }
+  ],
+  "subPackages": [
+    {
+      "root": "subledger",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "小粤 · 个人账本",
+            "disableScroll": false
+          }
+        }
+      ]
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarBackgroundColor": "#f7f5fa",
+    "backgroundColor": "#f7f5fa"
+  }
+}

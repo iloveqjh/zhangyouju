@@ -22,3 +22,10 @@ jobs:
         if: runner.os == 'Linux'
       - run: npm run test:browser -- --browser=webkit
         if: runner.os == 'Linux'
+      - name: Build and verify the isolated WeChat sample
+        if: runner.os == 'Linux'
+        run: |
+          npm --prefix integrations/wechat ci --legacy-peer-deps --ignore-scripts
+          npm --prefix integrations/wechat run build:mp
+          npm --prefix integrations/wechat run build:web
+          node integrations/wechat/verify.mjs
