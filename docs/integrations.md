@@ -10,25 +10,27 @@
 | `POST /v1/admin/workspaces` | 引导令牌 | 提交 `{name,id?}`，返回 `{workspaceId,token,snapshot}`。 |
 | `GET /v1/workspaces/:id/sync` | Owner、Editor、Viewer | 返回 `{version,snapshot}`。 |
 | `POST /v1/workspaces/:id/sync` | Owner、Editor | 提交 `{baseVersion,operations}`。每批 1–500 条操作，最大请求体 2 MB。 |
+| `GET /v1/workspaces/:id/brief?period=YYYY-MM` | 成员、`ledger:read` 或仅限授权月的 `ledger:brief` | 返回自然月收支、退款、活动笔数和服务器版本。 |
 | `GET /v1/workspaces/:id/summary` | 成员或外部只读 | 接受 `from`、`to`，返回版本、币种、收支、分类、逐日、事项与账户详情。 |
 | `GET /v1/workspaces/:id/transactions` | 成员或外部只读 | 接受 `from`、`to`、`limit`、`offset`，`limit` 为 1–100。响应含 `items`、`nextOffset`、`total` 和 `version`。跨页版本不一致时从第一页重取。 |
-| `POST /v1/workspaces/:id/tokens` | Owner | 提交 `{role,label}`，发放 Editor、Viewer 或 `ledger:read`。响应明文令牌只返回一次。 |
+| `POST /v1/workspaces/:id/tokens` | Owner | 提交 `{role,label}` 发放 Editor、Viewer 或 `ledger:read`。发放 `ledger:brief` 须另带 `period`。明文令牌只返回一次。 |
 | `GET /v1/workspaces/:id/tokens` | Owner | 列出授权记录，含角色、标签及撤销信息。 |
 | `DELETE /v1/workspaces/:id/tokens/:tokenId` | Owner | 撤销指定非 Owner 授权。 |
 
 外部 `ledger:read` 可读取整个授权账本的汇总及分页明细，包括备注和来源。请按用途发放单独令牌。撤销影响后续服务请求，离线设备已下载的数据由设备管理员管理。Viewer 无同步写入权限。浏览器上离线编辑会形成待同步操作，请向 Owner 申请 Editor 令牌才能上传。
 
-在 PowerShell 中发放并测试只读连接。以下 `$ledgerProvision` 来自 [启动说明](../README.md)。
+**优先给外部工具发放单月汇总权限。** 以 Owner 连接到服务器后，打开「设置 → 服务器同步 → 月报授权」。输入月份和用途，创建令牌，关闭前保存到受控的客户端配置。有效期从签发时刻起算 7 天。授权记录中可以提前撤销。它不能获取账户、分类、原始交易、商户、备注、其他月份或同步快照。月中同步的未来日期流水若在授权月份内，也计入整月汇总。
+
+以下命令采用 [启动说明](../README.md) 中的 `$ledgerProvision`，演示如何授权一个月。
 
 ```powershell
 $ledgerBase = "http://127.0.0.1:4173/v1/workspaces/$($ledgerProvision.workspaceId)"
 $ledgerOwnerHeader = @{Authorization="Bearer $($ledgerProvision.token)"}
 $ledgerGrant = Invoke-RestMethod -Method Post -Uri "$ledgerBase/tokens" `
   -Headers $ledgerOwnerHeader -ContentType 'application/json' `
-  -Body '{"role":"ledger:read","label":"local-mcp"}'
+  -Body '{"role":"ledger:brief","label":"local-mcp","period":"2026-11"}'
 $ledgerReader = @{Authorization="Bearer $($ledgerGrant.token)"}
-Invoke-RestMethod -Uri "$ledgerBase/summary?from=2026-11-01&to=2026-11-30" -Headers $ledgerReader
-Invoke-RestMethod -Uri "$ledgerBase/transactions?limit=20" -Headers $ledgerReader
+Invoke-RestMethod -Uri "$ledgerBase/brief?period=2026-11" -Headers $ledgerReader
 ```
 
 将 `$ledgerGrant.id` 用于撤销。连接方按最小权限保管密钥。服务端 SQLite 与浏览器数据都应受对应设备访问控制。
@@ -37,7 +39,9 @@ Invoke-RestMethod -Uri "$ledgerBase/transactions?limit=20" -Headers $ledgerReade
 
 本地客户端配置工作目录为仓库根目录，命令 `node server.mjs --mcp`。设置 `LEDGER_DB` 指向已存在的服务器 SQLite 文件，`LEDGER_WORKSPACE_ID` 和 `LEDGER_READ_TOKEN` 分别指向账本 ID 和专用只读令牌。优先为数据库使用绝对路径。
 
-该进程以只读方式打开 SQLite，支持 MCP stdio 和 `ledger_summary`、`ledger_transactions` 两个只读工具，响应的报表版本和金额口径与 REST 一致。MCP 创建和查询时会校验令牌，具备测试覆盖的有效及撤销场景。 [MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) · [MCP 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+该进程以只读方式打开 SQLite，支持 MCP stdio。单月令牌只列出 `ledger_monthly_brief`，参数为 `{"period":"2026-11"}`。全账令牌还列出 `ledger_summary` 与 `ledger_transactions`。服务启动及每次读账时校验授权。个人工具与 REST 复用账本版本和计算逻辑。协议 2025-06-18 及 2025-11-25 同时提供结构化结果和 JSON 文本，2025-03-26 仅返回 JSON 文本。 [MCP 工具结果规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content) · [MCP 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+月报的金额字段为人民币分的整数字符串。`incomeMinor` 为收入，`grossExpenseMinor` 为退款前支出，`refundMinor` 为净退款，`expenseMinor` 为净支出，`netMinor` 为净收支。活动笔数 `activityCount` 与退款笔数 `refundEntryCount` 均按记录计数，包括相应冲正，不计算期初和转账。客户端核对时按同月和同版本查看统计页，避免把本地未同步的流水混入。
 
 ChatGPT 远程连接计划使用部署后的 HTTPS、远程 MCP 传输和 OAuth。授权页应列明账本、期限、数据范围和撤销入口。上线前需要验证同一账本版本的 App、REST 与 ChatGPT 数值相等，并提示本机未同步部分。当前的测试覆盖本地 stdio 协议，不含 ChatGPT 客户端连通性。
 
@@ -71,7 +75,18 @@ npm run company:backup -- restore --db data/company-vault.sqlite --tenant corpor
 
 配置本地公司 MCP 客户端时使用命令 `node scripts/company-mcp.mjs`，工作目录为仓库。提供 `LEDGER_COMPANY_BACKUP_DB`、`LEDGER_COMPANY_TENANT_ID`、`LEDGER_COMPANY_WORKSPACE_ID`、`LEDGER_COMPANY_BACKUP_KEY`，可选 `LEDGER_COMPANY_BACKUP_VERSION`。进程启动时固定一份已验证备份。工具 `ledger_company_reports` 只接受 `{period:"YYYY-MM"}`，返回资产负债、月度及年累计损益、关账状态和备份版本汇总。恢复接口本身返回完整备份。公司实时协作、远程 ChatGPT OAuth 和托管部署仍待接入。
 
+同一个公司进程还提供 `ledger_company_review`，参数仅含 `period`。它返回 `sourceBackupVersion`、`ledgerRevision`、合成演示标记、月结阻塞、凭证状态计数、银行对账汇总、本月损益及建议跳转。它不返回原始流水、凭证附件、账户名或用户输入的业务摘要。公司进程需要专用备份密钥，不能用个人月报令牌启动。
+
 ## AI Provider
+
+个人助手在浏览器内识别常见问法。需要多种问法时，可在本机服务进程配置 `LEDGER_ASSISTANT_ENABLED=1`，另配置至少一对模型名称与 API 密钥，重启服务。从 `http://127.0.0.1:4173/#assistant` 输入问题，点「用 AI 理解问题」。能在本机识别的直接本地查询。其余先在本机查看可选服务商，再预览问题并同意发送一次。请勿在问题中填写敏感信息，接口只能防止部分明显的误传。模型可能识别错类型或月份，请核对结果标题、日期及明细。
+
+| 仅限本机同源 HTTP 的 POST | 输入与响应 |
+| --- | --- |
+| `/v1/assistant/providers` | 空请求。只列出已配置模型名和密钥的服务商。配置存在无法证明密钥有效。 |
+| `/v1/assistant/route` | 仅接受 `{"provider":"openai","question":"卖家退回了多少款？","consent":true}` 这样的 JSON 对象，最大 2,048 字节。响应只含 `intent` 和 `period`。 |
+
+支持 `overview`、`spending`、`income`、`refunds`、`review`、`largest`、`accounts`、`compare` 和 `unknown`。期间为 `current` 或 `previous`。模型只分类，不执行外部工具。服务拒绝额外输入字段和异常返回，25 秒超时。手机离线包可用本地助手。公司侧独立配置 `LEDGER_COMPANY_AI_ENABLED`，按次发送临时编码与脱敏信号。 [功能边界](assistant.md) · [OpenAI 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) · [Anthropic 请求头](https://platform.claude.com/docs/en/api/overview#authentication)
 
 本地分类和报表无需外部密钥。CLI 输入一个 UTF-8 JSON 对象 `{merchantLabel,direction,categories:[{id,name}]}`，输出分类候选或空建议。例如以下合成输入。
 
@@ -81,7 +96,7 @@ npm run company:backup -- restore --db data/company-vault.sqlite --tenant corpor
 
 可选 `openai` 或 `anthropic` Provider，显式传递 `--consent`。分别配置 `OPENAI_API_KEY` 与 `OPENAI_MODEL`，或者 `ANTHROPIC_API_KEY` 与 `ANTHROPIC_MODEL`。Anthropic 组织密钥可另外配置 `ANTHROPIC_WORKSPACE_ID`。输入前使用经授权的简化商户别名和分类名，适配器再清理数字和货币标记，用临时分类 ID 发送。测试核对请求未带结构化账务金额、日期、账户、原始账单或历史订单 ID。建议回包经候选白名单验证，外部 Provider 无记账权限。 [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Anthropic Structured Outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
 
-两个 Provider 的传输和输出测试使用合成响应。首次接入由部署者配置有效密钥、模型及同意流程，验证真实供应商返回、权限、超时和费用。对话问答、OCR、浏览器密钥管理和 UI 建议流程待实现。
+两个 Provider 的传输和输出测试使用合成响应。首次接入由部署者配置有效密钥和模型，验证真实供应商返回、权限、超时和费用。尚未支持任意多轮对话或直接读取票据图片。浏览器不保存模型密钥。
 
 ## 江粤校园接入预留
 

@@ -1,5 +1,28 @@
 # 账有据验收记录
 
+## 2026-12-12 账本助手与协议复查
+
+Windows，Node.js 26.13.0，功能提交 `3a78c4e`。使用合成个人及公司记录、独立内存服务和临时 SQLite 文件。
+
+| 检查 | 结果 | 主要覆盖 |
+| --- | --- | --- |
+| `npm test` | 202/202 | 精确金额、跨期与冲正、分类调整重放、导入和对账、真实本机 REST 与 MCP、授权边界、合成模型响应。 |
+| `npm run test:browser -- --workers=3` | Chromium 45/45 | 手机视口、个人和公司工作流、离线重开、同步、月报授权与撤销。 |
+| `npm run test:browser -- --browser=webkit --workers=3` | WebKit 45/45 | 同一套端到端用例。模拟模型响应的用例单独阻止 Service Worker，离线场景使用真实缓存。 |
+| Android 调试 APK | 构建及 v2 签名验证通过 | JDK 21、Gradle 8.14.3、SDK 36，最低 API 29。与旧调试包同一证书，34 个内置网页资源逐项核对。 |
+| iPhone 未签名试用包 | 更新资源和文件一致性检查通过 | 沿用上次已编译的 iOS 17 原生可执行文件与框架，更新 32 个暂存资源，另保留 2 个 Cordova 文件。未重跑 Xcode，未经签名和真机安装验证。 |
+
+首次 WebKit 测试中，模拟模型的请求被页面缓存流程绕过，未获得预期的合成响应。改为单独隔离模拟测试，同时用默认真实本机服务验证未配置时不会发送问题。复核还发现并修复退款前支出缺少逐笔贡献、登记退款后原分类草稿失效、未来冲正影响截止日队列、余额问法误用净收支等问题。
+
+直接读取两份包内网页资源，分别在 Chromium、WebKit 中打开合成演示。验证月度对比差额 177.30 元、根据建议调整一笔分类、公司工作台显示三笔流水和四条分录待匹配、刷新后保留公司账本。该步骤未启动原生运行时。未使用真实模型密钥或个人财务数据。真实账单和银行文件、真机、远程 ChatGPT OAuth、生产部署等仍待验收。Firefox 不在本轮通过范围。
+
+本次本机产物 SHA-256 如下。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `zhangyouju-android-assistant-debug.apk` | `23cc884646969e4c468bfab190c8739f2d58c1b17134eca9c407622769b04c0a` |
+| `zhangyouju-ios-assistant-unsigned.ipa` | `db87f345c6048ea2a166063216a4a17bdf2a2c86ce342351b6aa63a4fd3fe276` |
+
 ## 2026-11-30 iPhone 原生构建
 
 Xcode 26.6 在 GitHub 托管 macOS 上完成 arm64 iPhone 设备归档。首次编译发现 JSON 分享插件的方法数组被 Swift 推断为可空元素，补上 Capacitor 要求的 `[CAPPluginMethod]` 后重新归档通过。包内最低系统为 iOS 17，应用标识为 `dev.ledgerworkspace.ios`。已核对入口文件、账本模块及导入模块，并生成供本地签名使用的未签名 IPA。签名和真机主流程待验收。 [构建记录](https://github.com/iloveqjh/zhangyouju/actions/runs/46429280206)
