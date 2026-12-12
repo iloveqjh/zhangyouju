@@ -32,6 +32,9 @@ test('同一账本复盘、按分类跨月追问、明细核对及切账清理',
   await ask(page, '那上个月呢？');
   await expect(result).toContainText('¥170.00');
   await expect(result).toContainText('2026-11-01');
+  await result.getByText('看三个月').click();
+  await expect(result).toContainText('2026-09-01 至 2026-11-30');
+  await expect(result).toContainText('¥170.00');
   await page.locator('.agent-thread summary').click();
   await page.locator('[data-turn="2"]').click();
   await expect(result).toContainText('¥231.20');

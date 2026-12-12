@@ -49,6 +49,8 @@ const publicPaths = new Map([
   ['/assistant.css', 'public/assistant.css'],
   ['/src/assistant.mjs', 'src/assistant.mjs'],
   ['/src/agent.mjs', 'src/agent.mjs'],
+  ['/src/batch.mjs', 'src/batch.mjs'],
+  ['/batch-view.mjs', 'public/batch-view.mjs'],
   ['/src/memory.mjs', 'src/memory.mjs'],
   ['/src/watch.mjs', 'src/watch.mjs'],
   ['/src/receipts.mjs', 'src/receipts.mjs'],

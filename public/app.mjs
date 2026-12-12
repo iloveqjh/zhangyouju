@@ -8,6 +8,7 @@ import { createCompanyUi, companyRoutes } from '/company-view.mjs';
 import { createCompanyBankDemo, createCompanyDemo } from '/company-demo.mjs';
 import { exportJson } from '/file-export.mjs';
 import { createAssistantView } from '/assistant-view.mjs';
+import { createBatchView } from '/batch-view.mjs';
 import { createAssistantDemo } from '/assistant-demo.mjs';
 import { openBriefGrants } from '/brief-grants.mjs';
 import { createCompanyBackup, newCompanyDevice, readCompanyBackup } from '/src/company-device.mjs';
@@ -1134,9 +1135,12 @@ async function updatePreferences(key, value) {
 
 const companyUi = createCompanyUi({ getRecord: () => record, update: updateCompanyRecord, openDialog, money, safe, localDay,
   restoreBackup: backup => activateCompany(readCompanyBackup(backup, randomId())) });
+const batch = createBatchView({ getRecord: () => record, dialog, openDialog, safe, money, categoryOptions,
+  localDay, saveOps, isBusy: () => busy });
 const assistant = createAssistantView({ root: main, getRecord: () => record, money, safe, localDay, categoryPath,
   categoryOptions, accountName, labels, dialog, openDialog, saveOps, nativeApp, isBusy: () => busy, status,
-  updatePreferences, bookingDialog, openWatch: month => { watch.selectPeriod(month); location.hash = '#watch'; } });
+  updatePreferences, bookingDialog, startBatch: batch.start,
+  openWatch: month => { watch.selectPeriod(month); location.hash = '#watch'; } });
 const watch = createWatchView({ root: main, getRecord: () => record, money, safe, localDay, categoryPath,
   categoryOptions, dialog, openDialog, isBusy: () => busy, status, updatePreferences });
 
@@ -1233,6 +1237,7 @@ async function formAction(form, fields, data) {
   }
   switch (form.dataset.form) {
     case 'assistant-confirm': return assistant.confirm(form);
+    case 'batch-confirm': return batch.confirm(form);
     case 'book': {
       const amountMinor = parseMinor(data.amount);
       const splits = data.kind !== 'transfer' ? Array.from({ length: splitCount }, (_, index) => ({

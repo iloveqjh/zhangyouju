@@ -40,6 +40,14 @@
 .agent-pin .text-button { white-space: nowrap; }
 .agent-pin { padding-block: 4px; }
 .agent-pin small { display: block; }
+.assistant-body .agent-finding { margin: 8px 0 4px; color: var(--primary); line-height: 1.55; font-size: .95rem; }
+.agent-follow { padding: 0 14px 14px; display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-follow .button { flex: 1 1 auto; font-size: .88rem; padding: 5px 6px; }
+.batch-line { padding: 12px 0; overflow-wrap: anywhere; }
+.batch-line small { display: block; margin: 4px 0 10px; }
+.batch-line .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+.batch-line .check { margin: 6px 0; }
+#batch-review[hidden] { display: none; }
 .assistant-result { padding: 0; overflow: hidden; }
 .assistant-result .assistant-highlight { padding: 17px; background: var(--hero); color: var(--on-hero); }
 .assistant-highlight h2 { color: var(--hero-emphasis); font-size: .95rem; font-weight: 550; }

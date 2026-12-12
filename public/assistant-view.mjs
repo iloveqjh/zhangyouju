@@ -23,7 +23,7 @@ const contribution = (details, key) => details.filter(row => row[key] !== '0')
 
 export function createAssistantView({ root, getRecord, money, safe, localDay, categoryPath,
   categoryOptions, accountName, labels, dialog, openDialog, saveOps, nativeApp, isBusy, status,
-  updatePreferences, bookingDialog, openWatch }) {
+  updatePreferences, bookingDialog, openWatch, startBatch }) {
   let period, route, draft, remote, evidence, changes, question, provider, reviewPage;
   let answer, turns;
   const book = () => getRecord().snapshot;
@@ -222,7 +222,11 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
       const metric = (name, field) => row(name, summary.current[field], contribution(summary.details, field));
       const driver = summary.categories.find(item => item.deltaMinor !== '0');
       const purchase = largest[0];
-      content += `<ul class="list">${metric('净收支明细', 'netMinor')}${metric('收入', 'incomeMinor')}${metric('净支出', 'expenseMinor')}
+      const change = BigInt(summary.delta.expenseMinor);
+      const changeText = change === 0n ? '净支出持平' : (change > 0n ? '多花 ' : '少花 ') + money(difference(change));
+      const driverText = driver ? '，' + safe(categoryPath(driver.categoryId)) + '变化最大' : '';
+      content += `<p class="agent-finding">较上月同期${changeText}${driverText}。</p>
+        <ul class="list">${metric('净收支明细', 'netMinor')}${metric('收入', 'incomeMinor')}${metric('净支出', 'expenseMinor')}
         ${row('净支出变化', summary.delta.expenseMinor, contribution(summary.details, 'expenseMinor'), '对比 ' + rangeLabel(summary.previousRange), contribution(summary.previousDetails, 'expenseMinor'))}
         ${driver ? row('变化最大 · ' + categoryPath(driver.categoryId), driver.deltaMinor, driver.transactions, '', driver.previousTransactions) : ''}
         ${purchase ? row('最大一笔 · ' + (byId.get(purchase.transactionId).merchant || '支出'), purchase.amountMinor, purchase.transactions) : ''}</ul>`;
@@ -253,7 +257,7 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
       ${isActiveCategory(book().categories, item.categoryId) ? '' : ' · 已停用'}</small></span>
       <button type="button" class="text-button" data-memory="edit" data-index="${index}">修改</button>
       <button type="button" class="text-button" data-memory="forget" data-index="${index}">忘记</button></li>`).join('');
-    return highlight('商户偏好', '已记住 ' + settings.pins.length + ' 条', '仅用于此账本的分类建议，手动规则优先')
+    return highlight('商户偏好', '已记住 ' + settings.pins.length + ' 条', '适用此账本全部月份，手动规则优先')
       + `<div class="assistant-body"><div class="assistant-more"><button class="button" type="button" data-memory="add">添加偏好</button>
         <button class="text-button" type="button" data-memory="toggle">${settings.history ? '停用历史建议' : '启用历史建议'}</button></div>
         <ul class="list">${pinned}</ul>${pinned ? '<button type="button" class="text-button" data-memory="clear">清除全部偏好</button>' : ''}
@@ -342,6 +346,7 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
             <div class="assistant-choices" role="group" aria-label="快捷查询">${Object.entries(topics).map(([value, label]) =>
               `<button type="button" class="button" data-topic="${value}" aria-pressed="${value === (route.span === 3 ? 'trend' : route.intent)}">${label}</button>`).join('')}</div>
             <div class="assistant-tools"><small>${provider ? safe(provider) + ' 识别 · 本地计算' : '本地查询'}${sync}</small>
+              <button class="text-button" type="button" data-assist="batch">连续记账</button>
               ${allowCloud ? '<button class="text-button" type="button" data-assist="cloud">用 AI 理解问题</button>' : ''}</div>
             <p role="alert" id="assistant-error" class="form-error" hidden></p>
             ${conversation()}
@@ -351,6 +356,11 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
         <section class="panel assistant-result${route.intent === 'review' ? ' assistant-review' : ''}" aria-label="查询结果" aria-live="polite">
           ${result.series ? series(result) : route.intent === 'review' ? review(result) : route.intent === 'memory' ? memory(result) :
             result.watch ? audit(result) : figures(result)}
+          ${turns.length && ['income', 'spending', 'refunds', 'overview'].includes(route.intent)
+            ? `<div class="agent-follow" aria-label="继续追问">
+              <button class="button" type="button" data-follow="那上个月呢">往前一个月</button>
+              <button class="button" type="button" data-follow="和上月比呢">看同期变化</button>
+              <button class="button" type="button" data-follow="最近三个月">看三个月</button></div>` : ''}
         </section>
       </div></div>`;
     root.querySelector('#assistant-search').addEventListener('submit', event => {
@@ -377,12 +387,16 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
   }
 
   function parse(input) {
+    if (/^(?:记账|记一笔)/u.test(input) && /[;；]/u.test(input)) return { batch: input };
     return parseAgentTurn(input, { snapshot: book(), context: answer?.context, selected: period, today: localDay() });
   }
 
   function ask(parsed, input = '', source = null, selected = period) {
     try {
-      if (parsed?.booking) return bookingDialog(parsed.booking);
+      if (parsed?.batch || parsed?.booking) {
+        root.querySelector('#assistant-search input').value = '';
+        return parsed.batch ? startBatch(parsed.batch) : bookingDialog(parsed.booking);
+      }
       const task = resolveAgentTask(parsed, answer?.context, selected);
       if (task.intent !== 'review' || route.intent !== 'review' || period !== selected || route.period !== task.period
         || route.month !== task.month || route.merchant !== task.merchant) {
@@ -562,7 +576,7 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
     draft = null;
     remote?.abort();
     remote = null;
-    if (dialog.querySelector('#assistant-cloud, #assistant-loading')) dialog.replaceChildren();
+    if (dialog.querySelector('#assistant-cloud, #assistant-loading, #agent-preference, .assistant-source, .assistant-preview')) dialog.replaceChildren();
   });
   dialog.addEventListener('click', event => {
     if (isBusy()) return;
@@ -588,10 +602,17 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
   });
   root.addEventListener('click', event => {
     if (isBusy()) return;
-    const button = event.target.closest('[data-home-intent],[data-assist],[data-topic],[data-evidence],[data-turn],[data-memory]');
+    const button = event.target.closest('[data-home-intent],[data-assist],[data-topic],[data-evidence],[data-turn],[data-memory],[data-follow]');
     if (!button) return;
     const { homeIntent, assist, topic, evidence: index } = button.dataset;
     if (button.dataset.memory) return editMemory(button);
+    if (button.dataset.follow) {
+      try {
+        const task = parse(button.dataset.follow);
+        ask(task, button.dataset.follow);
+      } catch (error) { fail(error.message); }
+      return;
+    }
     if (button.dataset.turn) {
       const turn = turns[Number(button.dataset.turn)];
       return ask(turn.task, turn.question, turn.source, turn.selected);
@@ -603,6 +624,7 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
     if (topic) return ask({ intent: topic, period: 'current' });
     if (index) return sources(Number(index));
     if (assist === 'cloud') return cloudPrompt();
+    if (assist === 'batch') return startBatch(root.querySelector('#assistant-search input').value);
     if (assist === 'preview') return preview(changes);
     if (assist === 'next' || assist === 'back') {
       reviewPage += assist === 'next' ? 1 : -1;

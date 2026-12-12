@@ -67,7 +67,7 @@ export function parseAgentTurn(input, { snapshot, context, selected, today }) {
   if (windows && (!Number.isInteger(span) || span < 1 || span > 12)) throw new Error('一次可查最近 1 至 12 个月。');
   if (windows && (!body || body === '趋势')) {
     const focus = context ? scope(context) : todayRoute('spending');
-    return { ...(amountTasks.includes(focus.intent) ? focus : todayRoute('spending')), span, period: 'current' };
+    return { ...(amountTasks.includes(focus.intent) ? focus : todayRoute('spending')), month: context?.month, span, period: 'current' };
   }
   const period = /^上个?月/u.test(body) ? 'previous' : 'current';
   const clean = body.replace(/^(?:本月|当月|这个月|上个?月)(?:的)?/u, '');

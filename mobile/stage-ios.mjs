@@ -10,10 +10,10 @@ const staticFiles = [
   'style.css', 'assistant.css', 'import-layout.css', 'company.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
 ];
 const publicScripts = ['index.html', 'sw.js', 'app.mjs', 'assistant-view.mjs', 'assistant-demo.mjs', 'brief-grants.mjs',
-  'watch-view.mjs', 'receipt-view.mjs',
+  'watch-view.mjs', 'receipt-view.mjs', 'batch-view.mjs',
   'company-view.mjs', 'company-demo.mjs', 'file-export.mjs'];
 const browserModules = [
-  'agent.mjs', 'memory.mjs', 'watch.mjs', 'receipts.mjs',
+  'agent.mjs', 'memory.mjs', 'watch.mjs', 'receipts.mjs', 'batch.mjs',
   'assistant.mjs',
   'company-assist.mjs',
   'company-bank-import.mjs',

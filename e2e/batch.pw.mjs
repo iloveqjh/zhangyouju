@@ -1,0 +1,35 @@
+import { test, expect } from '@playwright/test';
+
+test('助手将多笔收支分成草稿，重复行默认不选，两次核对后才写入', async ({ page }) => {
+  await page.goto('/#assistant');
+  await page.getByLabel('向账本提问').fill('记一笔 午餐 18.50；午餐 18.50；收入 兼职 120');
+  await page.getByRole('button', { name: '查询', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('整理成草稿').click();
+  await expect(dialog).toContainText('与第 1 笔相似');
+  const second = dialog.locator('[name="include1"]');
+  await expect(second).not.toBeChecked();
+  await second.check();
+  await dialog.getByText('核对合计').click();
+  await expect(dialog.getByRole('alert')).toContainText('可能重复');
+  await second.uncheck();
+  await dialog.getByLabel('分类 1').selectOption('expense-food');
+  await dialog.getByText('核对合计').click();
+  await expect(dialog).toContainText('收入 ¥120.00 · 支出 ¥18.50');
+  await expect(dialog).toContainText('餐饮');
+  await expect(page.locator('.assistant-result')).toContainText('¥0.00');
+  await dialog.getByText('返回核对').click();
+  await expect(dialog.getByLabel('分类 1')).toHaveValue('expense-food');
+  await dialog.getByText('核对合计').click();
+  await dialog.getByText('确认保存 2 笔').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('.assistant-result')).toContainText('¥101.50');
+  await page.getByText('连续记账').click();
+  await dialog.locator('textarea').fill('午餐 18.50');
+  await dialog.getByText('整理成草稿').click();
+  await expect(dialog).toContainText('已有同日');
+  await expect(dialog.locator('[name="include0"]')).not.toBeChecked();
+  await dialog.getByLabel('关闭').click();
+  await page.reload();
+  await expect(page.locator('.assistant-result')).toContainText('¥101.50');
+});
