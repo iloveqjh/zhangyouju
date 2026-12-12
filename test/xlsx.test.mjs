@@ -72,6 +72,19 @@ test('XLSX 标记固定两位小数的数字格式，原始数字尾数仍按文
   assert.deepEqual(sheet.rows[0].cells, Array(6).fill(raw));
   assert.deepEqual(sheet.rows[0].numericCells, [0, 1, 2, 3, 4]);
   assert.deepEqual(sheet.rows[0].moneyDisplayCells, [1, 2]);
+  assert.deepEqual(sheet.rows[0].unsupportedMoneyCells, [3, 4]);
+});
+
+test('XLSX 识别人民币符号和区域代码，外币符号与内置百分比不授予金额精度恢复', async () => {
+  const formats = ['[$￥-804]#,##0.00', '[$-804]0.00', '[$$-409]#,##0.00', '€0.00', '&quot;USD&quot;0.00'];
+  const stylesXml = '<numFmts>' + formats.map((format, i) => `<numFmt numFmtId="${164 + i}" formatCode="${format}"/>`).join('')
+    + '</numFmts><cellXfs>' + [0, 164, 165, 166, 167, 168, 9, 10].map(id => `<xf numFmtId="${id}"/>`).join('') + '</cellXfs>';
+  const [sheet] = await readXlsx(makeSyntheticXlsx([{ name: '合成金额', rows: [
+    Array.from({ length: 8 }, (_, style) => ({ style, value: '12.34' })),
+  ] }], { stylesXml }));
+  assert.deepEqual(sheet.rows[0].moneyDisplayCells, [1, 2]);
+  assert.deepEqual(sheet.rows[0].unsupportedMoneyCells, [3, 4, 5, 6, 7]);
+  assert.deepEqual(sheet.rows[0].cells, Array(8).fill('12.34'));
 });
 
 test('XLSX 拒绝普通 ZIP、加密工作簿、宏、重复条目和不可信路径', async () => {

@@ -1,5 +1,7 @@
 import { LedgerError } from './core.mjs';
-import { decodeStatement, MAX_IMPORT_BYTES, parseCsv, parseStatementAmount } from './imports.mjs';
+import {
+  decodeStatement, isStatementYuan, MAX_IMPORT_BYTES, parseCsv, parseStatementCellAmount, statementCurrencyHeaders,
+} from './imports.mjs';
 import { readXlsx } from './xlsx.mjs';
 
 const MAX_ROWS = 5000;
@@ -19,14 +21,13 @@ const aliases = Object.fromEntries(Object.entries({
   direction: ['direction', '收/支', '收支', '收支方向', '收付方向', '收支类型', '收付标志', '资金方向', '交易方向',
     '借贷', '借贷方向', '借贷标志', '借贷标识', '借贷代码', '借贷类型'],
   description: ['description', 'memo', '摘要', '交易摘要', '附言', '用途', '交易用途', '备注'],
-  currency: ['currency', '币种', '货币', '交易币种', '货币代码'],
+  currency: statementCurrencyHeaders,
 }).map(([key, values]) => [key, new Set(values.map(headerKey))]));
 
 const incoming = new Set(['收', '收入', '收款', '入账', '转入', '流入', 'in', 'income', 'receipt']);
 const outgoing = new Set(['付', '支', '支出', '付款', '出账', '转出', '流出', 'out', 'expense', 'payment']);
 const debits = new Set(['借', '借方', '借记', 'd', 'debit', 'dr']);
 const credits = new Set(['贷', '贷方', '贷记', 'c', 'credit', 'cr']);
-const yuan = new Set(['cny', 'rmb', '人民币', '人民币元', '人民币(cny)', '人民币(rmb)', '¥', '156']);
 
 function requireInput(condition, message) {
   if (!condition) throw new LedgerError('company_bank_import', message);
@@ -146,7 +147,7 @@ function amountFromColumns(source, columns, { mode, debitDirection }) {
   const cell = key => source.cells[columns[key]]?.trim() ?? '';
   const optionalZero = /^(?:|--?|[—–]+|无|\/)$/u;
   const readAmount = (key, optional) => optional && optionalZero.test(cell(key)) ? { amountMinor: '0', negative: false }
-    : parseStatementAmount(cell(key), Boolean(source.moneyDisplayCells?.includes(columns[key])));
+    : parseStatementCellAmount(source, columns[key]);
   if (mode === 'split') {
     const credit = readAmount('income', true);
     const debit = readAmount('expense', true);
@@ -172,7 +173,7 @@ function mappedRow(source, columns, mapping, accountId, period) {
   requireInput(!invalid, `${labels[invalid?.[0]] ?? '所选'}列含公式、错误或不可读取的单元格。`);
   requireInput(!source.unsafeNumericIds?.includes(columns.externalId), '银行流水号可能已被表格软件截断，请以原始文本格式导出。');
   const cell = key => source.cells[columns[key]]?.trim() ?? '';
-  if (columns.currency !== undefined) requireInput(yuan.has(normalize(cell('currency'))), '所选币种列须为有效的人民币币种。');
+  if (columns.currency !== undefined) requireInput(isStatementYuan(cell('currency')), '所选币种列须为有效的人民币币种。');
   const date = isoDate(cell('date'));
   requireInput(date.startsWith(`${period}-`), `入账日期不属于 ${period}，请分月导入或调整所选数据行。`);
   const description = cell('description');

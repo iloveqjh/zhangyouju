@@ -168,6 +168,32 @@ test('原表有币种信息时，需选定对应金额的币种列才能预览',
 
   const single = await csv('日期,流水号,金额,币种\n2026-10-01,USD-ONLY,10.00,USD');
   assert.throws(() => map(single, { mapping: { ...mapping, currency: -1 } }), /有效的币种列/);
+  for (const label of ['支付币种', '结算币种', '币种代码']) {
+    const source = await csv(`日期,流水号,金额,${label}\n2026-10-01,FOREIGN,3.00,USD\n2026-10-02,LOCAL,3.00,人民币（RMB）`);
+    assert.equal(inspectCompanyBankSheet(source).currencyRequired, true);
+    assert.deepEqual(map(source).errors.map(item => item.line), [2]);
+    assert.equal(map(source, { firstLine: 3 }).rows[0].amountMinor, '300');
+  }
+});
+
+test('公司流水三种金额列结构均拒绝外币、百分比、缩放及无法保证分位精度的数字', async () => {
+  const amount = '90071992547409931.23';
+  const amounts = [{ value: '12.34', style: 1 }, { value: '0.2', style: 2 }, { value: '5000', style: 3 },
+    { value: amount }, amount];
+  for (const mode of ['signed', 'direction', 'split']) {
+    const values = value => mode === 'signed' ? [value] : mode === 'direction' ? [value, '收入'] : [value, ''];
+    const headers = mode === 'signed' ? ['金额'] : mode === 'direction' ? ['金额', '收付方向'] : ['收入', '支出'];
+    const rows = amounts.map((value, i) => ['2026-10-01', `SYNTH-${i}`, 'CNY', ...values(value)]);
+    const bytes = makeSyntheticXlsx([{ name: '合成流水', rows: [['日期', '银行流水号', '币种', ...headers], ...rows] }], {
+      stylesXml: '<numFmts><numFmt numFmtId="164" formatCode="[$USD-409]0.00"/><numFmt numFmtId="165" formatCode="0.00,"/></numFmts>'
+        + '<cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="10"/><xf numFmtId="165"/></cellXfs>',
+    });
+    const [sheet] = (await readCompanyBankFile({ bytes, filename: '合成.xlsx' })).sheets;
+    const result = map(sheet);
+    assert.deepEqual(result.rows, []);
+    assert.deepEqual(result.errors.map(item => item.line), [2, 3, 4, 5]);
+    assert.equal(map(sheet, { firstLine: 6 }).rows[0].amountMinor, '9007199254740993123');
+  }
 });
 
 test('XLSX 公式、超长数值编号及金额真实超分均被拒绝', async () => {

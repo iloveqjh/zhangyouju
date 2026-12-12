@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOperations, createWorkspace, report } from '../src/core.mjs';
-import { decodeStatement, parseCsv, planStatement, prepareStatement, previewStatement, readStatementFile, summarizeStatementOperations } from '../src/imports.mjs';
+import {
+  createClassificationAdvisor, decodeStatement, parseCsv, planStatement, prepareStatement,
+  previewStatement, readStatementFile, suggestClassification, summarizeStatementOperations,
+} from '../src/imports.mjs';
 import { mergeDeviceOperations } from '../src/local.mjs';
 import { makeSyntheticXlsx } from './fixtures/xlsx-fixtures.mjs';
 import { syntheticWechatXlsx } from './fixtures/statement-samples.mjs';
@@ -47,6 +50,106 @@ test('分类建议跳过已冲正的同商户流水，保留最新有效的分�
       linkedTransactionId: 'void-purchase', date: '2026-11-09' }),
   ]);
   assert.equal(wechat(state, expenseSample).rows[0].category.categoryId, 'expense-campus-meals');
+});
+
+test('批量分类按商品区分同商户消费，引用有效凭证并隔离歧义、方向、归档分类和其他账本', () => {
+  const purchase = (id, note, date, categoryId) => op(id, 'transaction.add', {
+    date, kind: 'expense', accountId: 'cash', merchant: '合成食堂', note, amountMinor: '1000',
+    splits: [{ categoryId, amountMinor: '1000' }],
+  });
+  const state = applyOperations(blank(), [
+    purchase('newer', '午餐,加菜', '2026-11-09', 'expense-campus-meals'),
+    purchase('older', '午餐，加菜', '2026-11-01', 'expense-campus-meals'),
+    purchase('other', '咖啡', '2026-11-08', 'expense-coffee'),
+    purchase('book', '午餐,加菜', '2026-11-09', 'expense-books'),
+    op('archive', 'category.update', { id: 'expense-education', archived: true }),
+  ]);
+  const before = structuredClone(state);
+  const advise = createClassificationAdvisor(state);
+  const preview = wechat(state, [expenseSample, expenseSample.replace('午餐,加菜', '其他').replace('SYNTH-WX-1', 'SYNTH-WX-2')].join('\n'));
+  const [known, uncertain] = preview.rows;
+  assert.deepEqual(advise(known), suggestClassification(state, known));
+  assert.deepEqual(advise(known), known.category);
+  assert.equal(known.disposition, 'ready');
+  assert.equal(known.category.categoryId, 'expense-campus-meals');
+  assert.equal(known.category.source, 'merchant');
+  assert.equal(known.category.transactionId, 'newer');
+  assert.equal(known.category.evidenceCount, 2);
+  assert.equal(uncertain.disposition, 'review');
+  assert.equal(uncertain.category.ambiguous, true);
+  assert.equal(uncertain.category.categoryId, 'expense-uncategorized');
+  assert.match(uncertain.category.reason, /不同分类/);
+  assert.equal(advise({ ...known, kind: 'income' }).categoryId, 'income-uncategorized');
+  assert.equal(advise({ ...known, kind: 'transfer' }), null);
+  assert.equal(createClassificationAdvisor(blank())(known).source, 'unresolved');
+  assert.deepEqual(state, before);
+});
+
+test('同优先级分类规则冲突时不按创建顺序套用，优先级更高的有效规则可以消歧', () => {
+  const rule = (id, field, text, categoryId, priority = 5) => op(id, 'rule.add',
+    { direction: 'expense', match: 'contains', text, field, categoryId, priority });
+  const rules = [rule('merchant', 'merchant', '食堂', 'expense-coffee'), rule('noon', 'description', '午餐', 'expense-food')];
+  for (const ordered of [rules, [...rules].reverse()]) {
+    const state = applyOperations(blank(), ordered);
+    const [item] = wechat(state, expenseSample).rows;
+    assert.equal(item.disposition, 'review');
+    assert.equal(item.category.ambiguous, true);
+    assert.equal(item.category.ruleId, null);
+    assert.match(item.category.reason, /同优先级/);
+    const chosen = applyOperations(state, [rule('exact', 'merchant', '合成食堂', 'expense-campus-meals', 6)]);
+    const [matched] = wechat(chosen, expenseSample).rows;
+    assert.equal(matched.category.ruleId, 'exact');
+    assert.equal(matched.category.source, 'rule');
+    assert.equal(matched.disposition, 'ready');
+  }
+});
+
+test('信用卡还款手续费单列为费用，消费退款不记收入，负向不计收支退款被隔离', () => {
+  const listed = wechat(blank(), [
+    expenseSample,
+    '2026-11-10 13:00:00,信用卡还款手续费,合成商户,手续费,支出,0.05,零钱,支付成功,FEE-1,,',
+    '2026-11-10 13:02:00,商户消费-退款,合成食堂,午餐,收入,3.01,零钱,交易成功,REF-1,SYNTH-ORDER-1,',
+    '2026-11-10 13:03:00,商户退款,合成食堂,午餐,不计收支,-3.01,零钱,退款成功,REF-2,SYNTH-ORDER-1,',
+  ].join('\n'));
+  assert.deepEqual(listed.rows.map(item => item.kind), ['expense', 'expense', 'refund', 'refund']);
+  assert.equal(listed.rows[1].category.source, 'fee');
+  assert.equal(listed.rows[1].category.categoryId, 'expense-fees');
+  assert.equal(listed.rows[3].disposition, 'skipped');
+  const state = applyOperations(blank(), planStatement(listed,
+    { 4: { include: true }, 5: { include: true }, 6: { include: true, linkedLine: 4 } }));
+  assert.equal(report(state).expenseMinor, '1505');
+  assert.equal(report(state).incomeMinor, '0');
+  assert.throws(() => planStatement(listed, { 4: { include: true, asKind: 'income', categoryId: 'income-work' } }), /不能更改/);
+  assert.throws(() => planStatement(listed, { 6: { include: true, asKind: 'income', linkedLine: 4 } }), /不能更改/);
+});
+
+test('同文件原消费仅附到手记支出后，退款引用真实交易并沿用原分类和可退额', () => {
+  const initial = applyOperations(blank(), [
+    op('existing', 'transaction.add', { kind: 'expense', accountId: 'cash', date: '2026-11-10',
+      merchant: '合成食堂', amountMinor: '1801', splits: [{ categoryId: 'expense-campus-meals', amountMinor: '1801' }] }),
+    op('returned', 'transaction.add', { kind: 'refund', accountId: 'cash', date: '2026-11-11',
+      linkedTransactionId: 'existing', amountMinor: '1000' }),
+  ]);
+  const records = [
+    '2026-11-12 12:30:00,商户退款,合成食堂,部分退款,收入,8.01,零钱,退款成功,R-1,,,SYNTH-WX-1',
+    expenseSample,
+    '2026-11-12 13:00:00,商户退款,合成食堂,部分退款,收入,0.01,零钱,退款成功,R-2,,,SYNTH-WX-1',
+    '2026-11-12 13:30:00,商户退款,合成食堂,部分退款,收入,8.02,零钱,退款成功,R-3,,,SYNTH-WX-1',
+  ];
+  const preview = previewStatement(initial, { provider: 'wechat', accountId: 'cash', batchId: 'same-file',
+    bytes: bytes([`${wechatHeader},原交易单号`, ...records].join('\n')) });
+  assert.deepEqual(preview.errors, []);
+  const pick = { include: true, linkedLine: 3 };
+  const attach = { include: true, attachTo: 'existing' };
+  assert.deepEqual(preview.rows[0].refundCandidates[0].attachedCapacities, [{ transactionId: 'existing', availableMinor: '801' }]);
+  assert.throws(() => planStatement(preview, { 2: pick, 3: attach, 4: pick }), /合计超过/);
+  assert.throws(() => planStatement(preview, { 5: pick, 3: attach }), /可退款金额不足/);
+  const tasks = planStatement(preview, { 2: pick, 3: attach });
+  assert.deepEqual(tasks.map(item => item.type), ['source.link', 'transaction.add']);
+  const saved = applyOperations(initial, tasks);
+  assert.equal(saved.transactions.at(-1).linkedTransactionId, 'existing');
+  assert.equal(saved.transactions.at(-1).splits[0].categoryId, 'expense-campus-meals');
+  assert.equal(report(saved).expenseMinor, '0');
 });
 
 test('支付宝合成 CSV：异常状态与非法金额隔离，跨来源相似项由用户确认', () => {
@@ -106,6 +209,28 @@ test('导入中的文本编码、引号行号及错误格式受到校验', () =>
   }), /未找到/);
 });
 
+test('分页导出可以重复相同表头，列换位时禁止沿用旧映射', async () => {
+  const other = expenseSample.replace('SYNTH-WX-1', 'SYNTH-WX-2');
+  const repeated = wechat(blank(), [expenseSample, wechatHeader, other].join('\n'));
+  assert.deepEqual(repeated.rows.map(item => item.line), [4, 6]);
+  const reordered = wechatHeader.replace('金额(元)', '商户单号').replace('交易单号,商户单号', '交易单号,金额(元)');
+  assert.throws(() => wechat(blank(), [expenseSample, reordered, other].join('\n')), /第 5 行.*表头/);
+  const workbook = makeSyntheticXlsx([{ name: '合成表', rows: [wechatHeader.split(','),
+    reordered.replace('交易时间', ' 交易 时间 ').split(',')] }]);
+  await assert.rejects(readStatementFile({ provider: 'wechat', bytes: workbook, filename: '合成表.xlsx' }), /第 2 行.*表头/);
+});
+
+test('影响分类的商户与商品含公式时不信任缓存值，也不按缺失数据使用其他规则', async () => {
+  const row = ['2026-11-10 12:11:12', '商户消费', '合成食堂', '午餐', '支出', '18.01', '零钱',
+    '支付成功', 'SYNTH-XLSX', '', ''];
+  const formula = { type: 'str', formula: 'A1', value: '合成商户' };
+  const workbook = makeSyntheticXlsx([{ name: '合成表', rows: [wechatHeader.split(','),
+    row.with(2, formula), row.with(3, formula), row] }]);
+  const { sheets: [sheet] } = await readStatementFile({ provider: 'wechat', bytes: workbook, filename: '账单.xlsx' });
+  assert.deepEqual(sheet.errors.map(item => item.line), [2, 3]);
+  assert.deepEqual(sheet.rows.map(item => item.line), [4]);
+});
+
 test('负金额不会按明确收入方向导入退款，无效公元年份在预览隔离', () => {
   const imported = wechat(blank(), [
     '2026-11-11 12:11:12,商户退款,合成食堂,原账单退款,收入,-8.01,零钱,退款成功,SYNTH-BAD-NEGATIVE,合成原单,',
@@ -130,6 +255,24 @@ test('XLSX 映射的币种列含公式或错误值时不当作人民币账目', 
     ] }]) });
   assert.deepEqual(sheets[0].errors.map(item => item.line), [2, 3, 5]);
   assert.deepEqual(sheets[0].rows.map(item => item.line), [4]);
+});
+
+test('金额列外币样式、百分比及超过分位精度的数值单独隔离，超大原始文本继续精确导入', async () => {
+  const number = '12345678901234.56';
+  const amounts = [{ value: '12.34', style: 1 }, { value: '0.5', style: 2 }, { value: number },
+    { value: '9999999999999.99' }, number];
+  const rows = amounts.map((amount, index) => ['2026-11-10', '商户消费', '合成商户', '午餐', '支出', amount, '零钱',
+    '支付成功', `SYNTH-MONEY-${index}`, '', '', 'CNY']);
+  const workbook = makeSyntheticXlsx([{ name: '合成金额', rows: [[...wechatHeader.split(','), '币种'], ...rows] }], {
+    stylesXml: '<numFmts><numFmt numFmtId="164" formatCode="[$$-409]#,##0.00"/></numFmts>'
+      + '<cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="9"/></cellXfs>',
+  });
+  const { sheets: [sheet] } = await readStatementFile({ provider: 'wechat', bytes: workbook, filename: '账单.xlsx' });
+  assert.deepEqual(sheet.errors.map(item => item.line), [2, 3, 4]);
+  assert.match(sheet.errors[0].message, /外币/);
+  assert.match(sheet.errors[1].message, /百分比/);
+  assert.match(sheet.errors[2].message, /分位精度/);
+  assert.deepEqual(sheet.rows.map(item => item.amountMinor), ['999999999999999', '1234567890123456']);
 });
 
 test('个人 CSV 核对所有已识别的币种字段，同一行存在外币时不按人民币写入', () => {
@@ -168,6 +311,21 @@ test('同平台同日同金额的两笔真实标识支出不能附成一笔', ()
   assert.throws(() => planStatement(second, { 4: { include: true, attachTo: 'sample-wx-4' } }), /匹配流水无效/);
   const booked = applyOperations(state, planStatement(second, { 4: { include: true } }));
   assert.equal(report(booked).expenseMinor, '3602');
+});
+
+test('同一商户的同日同额记录较多时，优先列出可附凭证的手记流水', () => {
+  const purchase = { accountId: 'cash', date: '2026-11-10', merchant: '合成食堂', kind: 'expense', amountMinor: '1801' };
+  const state = applyOperations(blank(), [
+    ...Array.from({ length: 12 }, (_, i) => op(`known-${i}`, 'transaction.add',
+      { ...purchase, source: { provider: 'wechat', externalId: `ref-${i}` } })),
+    op('manual', 'transaction.add', purchase),
+  ]);
+  const listed = wechat(state, expenseSample);
+  assert.equal(listed.rows[0].candidates.length, 10);
+  assert.equal(listed.rows[0].candidates[0], 'manual');
+  assert.deepEqual(listed.rows[0].evidenceCandidates, ['manual']);
+  const attached = applyOperations(state, planStatement(listed, { 4: { include: true, attachTo: 'manual' } }));
+  assert.equal(attached.transactions.length, 13);
 });
 
 test('同一 XLSX 工作表的部分退款和跨日转账成对入账，重导全部去重', async () => {
@@ -311,6 +469,40 @@ test('支付宝网页版优先使用实际付款时间，创建时间只作可�
   assert.deepEqual(preview.rows.map(row => [row.date, row.time, row.disposition]), [
     ['2026-11-09', '09:00:00', 'ready'], ['2026-11-09', '23:00:00', 'skipped'],
   ]);
+  const ali = previewStatement(blank(), { provider: 'alipay', accountId: 'cash', batchId: 'three-time-columns',
+    bytes: bytes(['交易时间,交易创建时间,付款时间,交易号,金额,收/支,交易状态',
+      '2026-11-09,2026-11-08,2026-11-10,ALIPAY-1,10.00,支出,交易成功',
+      '2026-11-09,2026-11-08,,ALIPAY-2,10.00,支出,交易成功'].join('\n')) });
+  assert.deepEqual(ali.rows.map(item => item.date), ['2026-11-10', '2026-11-09']);
+});
+
+test('同一退款号、日期和金额对应不同原交易编号时，隔离两侧而非忽略冲突', () => {
+  const row = '2026-11-10,商户退款,合成商户,退货,收入,5,零钱,退款成功,REF,,,REF-01,';
+  const { rows } = previewStatement(blank(), { provider: 'wechat', accountId: 'cash', batchId: 'refund-conflict',
+    bytes: bytes([`${wechatHeader},退款单号,原交易单号`, row + 'ORDER-1', row + 'ORDER-2'].join('\n')) });
+  assert.deepEqual(rows.map(item => item.disposition), ['conflict', 'conflict']);
+  assert.ok(rows.every(item => item.conflictReason.includes('对应不同原单')));
+});
+
+test('转账两次导出一份无方向、一份有方向，原侧不重复入账，对侧仍可附凭证', () => {
+  const state = applyOperations(blank(), [op('bank', 'account.add', { name: '银行卡', kind: 'asset' })]);
+  const base = '2026-11-11,零钱提现,合成钱包,提现至卡,不计收支,80.00,零钱,提现已到账,TRANSFER-ID,,';
+  const directed = base.replace('不计收支', '支出');
+  const paired = '2026-11-11,银行卡转入,合成银行,到账,收入,80.00,银行卡,交易成功,TRANSFER-ID,,';
+  const accountMap = new Map([['零钱', 'cash'], ['银行卡', 'bank']]);
+  for (const [first, second] of [[base, directed], [directed, base]]) {
+    const initial = wechat(state, first);
+    const posted = applyOperations(state, planStatement(initial, { 4: { include: true, incoming: false, toAccountId: 'bank' } }));
+    const replay = prepareStatement(posted, { ...wechat(posted, [second, paired].join('\n'), 'second-file'), accountMap });
+    assert.deepEqual(replay.rows.map(item => item.disposition), ['duplicate', 'review']);
+    const linked = applyOperations(posted, planStatement(replay, { 5: { include: true, attachTo: 'sample-wx-4' } }));
+    assert.equal(linked.transactions.length, 1);
+    assert.equal(linked.transactions[0].linkedSources[0].evidence.direction, 'incoming');
+    const disputed = wechat(posted, second.replace('80.00', '81.00'), 'wrong-amount');
+    assert.equal(disputed.rows[0].disposition, 'conflict');
+    const sameFile = wechat(state, [first, second].join('\n'));
+    assert.deepEqual(sameFile.rows.map(item => item.disposition), ['review', 'duplicate']);
+  }
 });
 
 test('异额且缺乏共同单号的两侧不配对，方向和到账状态仍可预览', () => {

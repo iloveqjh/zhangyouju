@@ -2,7 +2,8 @@ import { applyOperations, availableRefundMinor, transactionSources } from './cor
 
 const DAY = 86_400_000;
 const MAX_CANDIDATES = 15;
-const feeName = /^(?:余额|钱包|银行卡|转账|提现|充值|信用卡还款|付款|交易|平台|支付)?(?:手续费|服务费)$/u;
+const feeName = /^(?:(?:余额|零钱|钱包|银行卡)?(?:转账|提现|充值)?|信用卡还款|付款|交易|平台|支付)(?:手续费|服务费)$/u;
+export const isStatementFee = value => feeName.test((value ?? '').normalize('NFKC').replace(/\s/gu, ''));
 const at = (row, fallback) => Object.hasOwn(row, 'accountId') ? row.accountId : fallback;
 const pending = (row, fallback) => ['ready', 'review'].includes(row.disposition) && Boolean(at(row, fallback));
 const time = row => Date.parse(`${row.date}T${row.time ?? '00:00:00'}Z`);
@@ -23,25 +24,41 @@ function append(index, key, value) {
 
 function indexedPurchases(workspace, rows, provider, fallback, reversed) {
   const byId = new Map();
+  const byPlatformId = new Map();
   const byMerchant = new Map();
   const byAccount = new Map();
+  const attachments = new Map();
   const existing = workspace.transactions.filter(tx => tx.kind === 'expense')
     .map(tx => ({ item: tx, transactionId: tx.id, line: null, refs: transactionSources(tx) }));
-  const fresh = rows.filter(row => row.kind === 'expense' && pending(row, fallback))
+  const fresh = rows.filter(row => row.kind === 'expense' && row.disposition !== 'duplicate')
     .map(row => ({ item: row, transactionId: null, line: row.line, refs: [{
       provider, externalId: row.rawExternalId ?? row.externalId, orderId: row.orderId,
     }] }));
   for (const entry of [...existing, ...fresh]) {
     const { item, refs } = entry;
+    const blocked = entry.line !== null && !pending(item, fallback);
+    for (const ref of refs) {
+      if (ref.provider !== provider) continue;
+      for (const id of new Set(meaningfulIds([ref.evidence?.statementId, ref.externalId]))) {
+        // A known but unmapped/conflicting original prevents an unrelated manual fallback.
+        if (blocked && !byPlatformId.has(id)) byPlatformId.set(id, []);
+        if (!blocked) append(byPlatformId, id, entry);
+      }
+    }
+    if (blocked) continue;
+    if (entry.line !== null && item.evidenceCandidates?.length) attachments.set(entry.line, item.evidenceCandidates);
     for (const id of new Set(refs.flatMap(sourceIds))) append(byId, id, entry);
     if (reversed.has(entry.transactionId)) continue;
-    append(byMerchant, merchantKey(item.merchant), entry);
     append(byAccount, at(item, fallback), entry);
   }
-  for (const entries of byAccount.values()) {
+  for (const [accountId, entries] of byAccount) {
     entries.sort((left, right) => right.item.date.localeCompare(left.item.date));
+    for (const entry of entries) {
+      const merchant = merchantKey(entry.item.merchant);
+      if (merchant) append(byMerchant, JSON.stringify([accountId, merchant]), entry);
+    }
   }
-  return { byId, byMerchant, byAccount };
+  return { byId, byPlatformId, byMerchant, byAccount, attachments };
 }
 
 function matchesPlatformOriginal(id, refs, provider) {
@@ -93,16 +110,14 @@ function matchesRefundSearch(entry, terms) {
 function refundMatches(row, purchases, provider, fallback, capacity, query) {
   const accountId = at(row, fallback);
   if (!accountId) return [];
-  const platformOriginals = (purchases.byId.get(row.originalOrderId) ?? [])
-    .filter(entry => matchesPlatformOriginal(row.originalOrderId, entry.refs, provider));
-  const terms = !platformOriginals.length && typeof query === 'string'
+  const platformOriginals = purchases.byPlatformId.get(row.originalOrderId);
+  const terms = !platformOriginals && typeof query === 'string'
     ? merchantKey(query.slice(0, 160)).split(/\s+/u).filter(Boolean) : [];
-  const candidates = new Set(platformOriginals.length ? platformOriginals : [
-    ...meaningfulIds([row.originalOrderId, row.orderId, row.rawExternalId]).flatMap(id => purchases.byId.get(id) ?? []),
-    ...(purchases.byMerchant.get(merchantKey(row.merchant)) ?? []),
-  ]);
+  const candidates = platformOriginals ?? meaningfulIds([row.originalOrderId, row.orderId, row.rawExternalId])
+    .flatMap(id => purchases.byId.get(id) ?? []);
   const amount = BigInt(row.amountMinor);
   const matches = [];
+  let eligibleCount = 0;
   const searched = new Set();
   const examined = new Set();
   function examine(entry) {
@@ -116,6 +131,7 @@ function refundMatches(row, purchases, provider, fallback, capacity, query) {
     const availableMinor = entry.line === null ? capacity(entry.transactionId, row.date) : entry.item.amountMinor;
     const eligible = BigInt(availableMinor) >= amount;
     if (eligible || clue.score > 0) {
+      if (eligible) eligibleCount += 1;
       const candidate = { transactionId: entry.transactionId, line: entry.line,
         date: entry.item.date, accountId: at(entry.item, fallback), amountMinor: entry.item.amountMinor,
         merchant: entry.item.merchant, availableMinor, eligible, ...clue };
@@ -124,29 +140,38 @@ function refundMatches(row, purchases, provider, fallback, capacity, query) {
     }
   }
   for (const entry of candidates) examine(entry);
-  if (terms.length) {
-    for (const entry of purchases.byAccount.get(accountId) ?? []) examine(entry);
-  } else if (!platformOriginals.length && matches.filter(match => match.eligible).length < MAX_CANDIDATES) {
-    // Discover recent manual candidates for receipts with no matching order number or merchant.
+  if (!platformOriginals) {
+    const merchant = merchantKey(row.merchant);
+    for (const entry of purchases.byMerchant.get(JSON.stringify([accountId, merchant])) ?? []) {
+      if (!terms.length && eligibleCount >= MAX_CANDIDATES) break;
+      if (entry.item.date <= row.date && dayDistance(entry.item, row) > 120) break;
+      examine(entry);
+    }
+    // Exhausted orders are explanatory only. Never let them hide valid alternatives.
     for (const entry of purchases.byAccount.get(accountId) ?? []) {
-      if (matches.length >= MAX_CANDIDATES) break;
+      if (!terms.length && eligibleCount >= MAX_CANDIDATES) break;
       examine(entry);
     }
   }
   const priority = candidate => candidate.score >= 2 ? 2 : searched.has(candidate) ? 1 : 0;
-  return matches.sort((left, right) => Number(right.eligible) - Number(left.eligible)
+  const ranked = matches.sort((left, right) => Number(right.eligible) - Number(left.eligible)
     || priority(right) - priority(left) || right.score - left.score || right.date.localeCompare(left.date)).slice(0, MAX_CANDIDATES);
+  for (const candidate of ranked) {
+    const ids = purchases.attachments.get(candidate.line);
+    if (ids?.length) candidate.attachedCapacities = ids.map(transactionId =>
+      ({ transactionId, availableMinor: capacity(transactionId, row.date) }));
+  }
+  return ranked;
 }
 
 function refundReceiptMatches(row, accountId, existing, txById, provider, purchases) {
-  const knownOriginal = (purchases.byId.get(row.originalOrderId) ?? [])
-    .some(entry => matchesPlatformOriginal(row.originalOrderId, entry.refs, provider));
+  const knownOriginals = purchases.byPlatformId.get(row.originalOrderId);
   return (existing.get(row.amountMinor) ?? []).filter(tx => {
     if (tx.accountId !== accountId || hasStatementReceipt(tx, provider)) return false;
     const original = txById.get(tx.linkedTransactionId);
     const explicitOriginal = original && row.originalOrderId
       && transactionSources(original).some(ref => sourceIds(ref).includes(row.originalOrderId));
-    if (knownOriginal && !explicitOriginal) return false;
+    if (knownOriginals && !knownOriginals.some(entry => entry.transactionId === tx.linkedTransactionId)) return false;
     return row.date === tx.date || (explicitOriginal && dayDistance(row, tx) <= 1);
   }).slice(0, MAX_CANDIDATES).map(tx => tx.id);
 }
@@ -230,23 +255,36 @@ export function addReconciliation(workspace, rows, { provider, accountId, refund
   if (!rows.some(row => pending(row, accountId) && ['refund', 'transfer'].includes(row.kind))) return rows;
   const txById = new Map(workspace.transactions.map(tx => [tx.id, tx]));
   const reversed = new Set(workspace.transactions.filter(tx => tx.kind === 'reversal').map(tx => tx.linkedTransactionId));
-  const purchases = indexedPurchases(workspace, rows, provider, accountId, reversed);
+  const purchases = rows.some(row => row.kind === 'refund' && pending(row, accountId))
+    ? indexedPurchases(workspace, rows, provider, accountId, reversed) : null;
   const existingTransfers = new Map();
   const existingRefunds = new Map();
   const pendingTransfers = new Map();
   const pendingTransferIds = new Map();
   const feeById = new Map();
+  // Keep the core as the only calculator. Project just this purchase, its refunds
+  // and their reversals, instead of scanning the entire ledger for every candidate.
+  const related = new Map();
   const capacityByDate = new Map();
   const capacity = (expenseId, date) => {
-    const key = `${date}/${expenseId}`;
-    if (!capacityByDate.has(key)) capacityByDate.set(key, availableRefundMinor(workspace, expenseId, date));
-    return capacityByDate.get(key);
+    const cached = capacityByDate.get(expenseId);
+    if (cached?.date === date) return cached.availableMinor;
+    const transactions = [txById.get(expenseId), ...(related.get(expenseId) ?? [])];
+    const availableMinor = availableRefundMinor({ transactions }, expenseId, date);
+    capacityByDate.set(expenseId, { date, availableMinor });
+    return availableMinor;
   };
   for (const tx of workspace.transactions) {
+    if (tx.kind === 'refund') append(related, tx.linkedTransactionId, tx);
+    if (tx.kind === 'reversal') {
+      const original = txById.get(tx.linkedTransactionId);
+      if (original?.kind === 'refund') append(related, original.linkedTransactionId, tx);
+      else if (original?.kind === 'expense') append(related, original.id, tx);
+    }
     if (reversed.has(tx.id)) continue;
     if (tx.kind === 'transfer') append(existingTransfers, tx.amountMinor, tx);
     if (tx.kind === 'refund') append(existingRefunds, tx.amountMinor, tx);
-    if (tx.kind === 'expense' && (feeName.test(merchantKey(tx.merchant)) || tx.splits.some(item => item.categoryId === 'expense-fees'))) {
+    if (tx.kind === 'expense' && (isStatementFee(tx.merchant) || tx.splits.some(item => item.categoryId === 'expense-fees'))) {
       for (const id of transactionSources(tx).filter(ref => ref.provider === provider || ref.provider === 'import-adjustment').flatMap(sourceIds)) {
         append(feeById, id, tx);
       }
@@ -257,7 +295,7 @@ export function addReconciliation(workspace, rows, { provider, accountId, refund
       append(pendingTransfers, transferKey(row.amountMinor, row.transferDirection, row.date), row);
       for (const id of rowIds(row)) append(pendingTransferIds, id, row);
     }
-    if (feeName.test(merchantKey(row.type)) && row.skipReason !== '平台交易未完成或已关闭') {
+    if (isStatementFee(row.type) && row.skipReason !== '平台交易未完成或已关闭') {
       for (const id of meaningfulIds([...rowIds(row), row.originalOrderId])) append(feeById, id, row);
     }
   }
@@ -300,8 +338,15 @@ function selectedRefund(row, selection, chosen, rows) {
   if (linkedLine) {
     const original = rows.get(linkedLine);
     const originalSelection = chosen.get(linkedLine);
-    if (original?.kind !== 'expense' || !originalSelection || originalSelection.attachTo) {
-      throw new Error(`第 ${row.line} 行需要同时确认第 ${linkedLine} 行原消费新增入账。`);
+    if (original?.kind !== 'expense' || !originalSelection) {
+      throw new Error(`第 ${row.line} 行需要同时确认第 ${linkedLine} 行原消费。`);
+    }
+    if (originalSelection.attachTo) {
+      const attached = match.attachedCapacities?.find(item => item.transactionId === originalSelection.attachTo);
+      if (!attached || BigInt(attached.availableMinor) < BigInt(row.amountMinor)) {
+        throw new Error(`第 ${row.line} 行对应的已记原消费可退款金额不足，请核对第 ${linkedLine} 行。`);
+      }
+      return { ...match, ...attached, line: null };
     }
   }
   return match;
@@ -351,6 +396,7 @@ export function reconciliationOrder(preview, selections) {
   for (const [line, selection] of chosen) {
     if (paired.has(line)) continue;
     const row = rows.get(line);
+    if (selection.asKind && row.kind !== 'transfer') throw new Error(`第 ${line} 行不能更改账单收支类型。`);
     if (selection.attachTo) {
       if (!(row.evidenceCandidates ?? []).includes(selection.attachTo) || selection.asKind) {
         throw new Error(`第 ${line} 行所选匹配流水无效。`);
@@ -375,11 +421,11 @@ export function reconciliationOrder(preview, selections) {
   }
   const amounts = new Map();
   for (const { row, selection, match } of refunds.sort((left, right) => time(left.row) - time(right.row) || left.row.line - right.row.line)) {
-    const key = match.transactionId ?? `line:${match.line}`;
+    const key = match.transactionId ? `tx:${match.transactionId}` : `line:${match.line}`;
     const total = (amounts.get(key) ?? 0n) + BigInt(row.amountMinor);
     if (total > BigInt(match.availableMinor)) throw new Error(`第 ${row.line} 行与同批其他退款合计超过原消费可退金额。`);
     amounts.set(key, total);
-    steps.push({ row, selection: { ...selection, linkedLine: match.line } });
+    steps.push({ row, selection: { ...selection, linkedLine: match.line, linkedTransactionId: match.transactionId } });
   }
   return steps;
 }

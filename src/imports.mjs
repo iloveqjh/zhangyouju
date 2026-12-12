@@ -1,8 +1,9 @@
-import { isActiveCategory, parseMinor, transactionSources } from './core.mjs';
-import { addReconciliation, hasStatementReceipt, reconciliationOrder, transferSides } from './reconciliation.mjs';
+import { FALLBACK_CATEGORIES, isActiveCategory, parseMinor, transactionSources } from './core.mjs';
+import { addReconciliation, hasStatementReceipt, isStatementFee, reconciliationOrder, transferSides } from './reconciliation.mjs';
 
 export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
 const MAX_ROWS = 5000;
+const MAX_CHARGE_CANDIDATES = 10;
 const completed = /^(?:(?:支付|交易|退款|还款|转账|充值|提现|退税|收款|付款)?成功|(?:交易|退款|还款|转账|充值|提现|已)?完成|(?:对方)?已收(?:钱|款)|(?:退款|提现|转账)?已到账|已入账|已(?:存入|转入|退回)零钱|已(?:全额|部分)?退款|等待确认收货|待收货)$/u;
 const unsuccessful = /(?:等待付款|等待支付|未付款|未支付|失败|关闭|取消|已撤销|已退还|处理中|进行中|待到账|待入账|待付款)/u;
 const internalTransfer = /^(?:(?:微信|支付宝)?(?:零钱通|零钱|账户余额|余额宝|余额|银行卡)?(?:充值|提现)(?:到卡|到银行卡)?$|信用卡还款|还信用卡|还款至信用卡|(?:花呗|借呗)(?:主动|自动|提前)?还款|(?:余额|余额宝|零钱|零钱通|银行卡)(?:资金)?转(?:入|出)|转出到(?:卡|银行卡)|转入(?:余额|余额宝|零钱|零钱通))/u;
@@ -100,10 +101,11 @@ const normalized = value => value.normalize('NFKC').trim().toLowerCase();
 const columnName = value => normalized(value).replace(/[\s\uFEFF]/gu, '');
 const blankStatementField = value => /^(?:[\s/—-]*|无)$/u.test(value) ? '' : value;
 const csvBom = /^\uFEFF/u;
+export const statementCurrencyHeaders = Object.freeze(['币种', '货币', '交易币种', '支付币种', '结算币种', '币种代码', '货币代码', 'currency']);
 const common = {
   direction: ['收/支', '收支', '收支类型'],
   merchant: ['交易对方', '对方', '商户名称'],
-  currency: ['币种', '货币', '交易币种', '支付币种', '结算币种', '币种代码', '货币代码', 'currency'],
+  currency: statementCurrencyHeaders,
   refundId: ['退款单号', '退款交易号', '退款交易单号', '退款订单号'],
   originalOrderId: ['原交易单号', '原交易订单号', '原交易号', '原订单号', '原商户单号', '原商家订单号'],
 };
@@ -115,7 +117,7 @@ const layouts = {
     discriminator: ['交易单号', '当前状态', '微信支付订单号', '支付方式'],
   },
   alipay: {
-    label: '支付宝', date: ['交易时间', '付款时间', '交易创建时间'], type: ['交易分类', '交易类型'],
+    label: '支付宝', date: ['付款时间', '交易时间', '交易创建时间'], type: ['交易分类', '交易类型'],
     status: ['交易状态', '当前状态'], amount: ['金额', '金额(元)', '交易金额(元)'],
     description: ['商品说明', '商品名称'], account: ['收/付款方式', '收付款方式', '付款方式'],
     id: ['交易订单号', '支付宝交易号', '交易号'], order: ['商家订单号', '商户订单号'],
@@ -123,6 +125,7 @@ const layouts = {
   },
 };
 const statementYuan = new Set(['cny', 'rmb', '人民币', '人民币元', '人民币(cny)', '人民币(rmb)', '¥', '156']);
+export const isStatementYuan = value => statementYuan.has(columnName(value));
 
 function trimTrailingBlank(cells) {
   let last = cells.length;
@@ -172,6 +175,17 @@ export function parseStatementAmount(text, fromFixedTwoDecimalCell) {
   throw new Error('Excel 原值与两位小数的显示金额不一致，请核对原账单');
 }
 
+export function parseStatementCellAmount(row, column) {
+  if (row.unsupportedMoneyCells?.includes(column)) {
+    throw new Error('金额单元格含外币、百分比或缩放格式，请核对原表并按人民币元导出');
+  }
+  const amount = parseStatementAmount(row.cells[column] ?? '', row.moneyDisplayCells?.includes(column));
+  if (row.numericCells?.includes(column) && amount.amountMinor.length > 15) {
+    throw new Error('Excel 数值金额换算为分后超过 15 位，请使用原始文本金额或 CSV 以保留分位精度');
+  }
+  return amount;
+}
+
 function classifyRow({ direction, type, description, merchant, status, refundId }) {
   const normalizedType = columnName(type);
   const directionText = columnName(direction);
@@ -180,12 +194,12 @@ function classifyRow({ direction, type, description, merchant, status, refundId 
   const notCounted = /^(?:[/—-]|不计(?:入)?收支)$/u.test(directionText);
   const transferDescription = `${normalizedType} ${columnName(description)}`;
   const peer = /^(?:转账|转账收款|个人转账|转账给他人|转账到支付宝账户|转账到银行卡)$/u.test(normalizedType);
-  const internal = internalTransfer.test(normalizedType)
+  const internal = !isStatementFee(normalizedType) && (internalTransfer.test(normalizedType)
     || (peer || notCounted) && /(?:信用卡还款|零钱充值|零钱提现|余额宝转入|余额宝转出)/u.test(
-      `${columnName(description)} ${columnName(merchant)}`);
+      `${columnName(description)} ${columnName(merchant)}`));
   const investment = /(?:买入|卖出|申购|赎回|基金|^理财)/u.test(normalizedType) && !internal
     || notCounted && /(?:买入|卖出|申购|赎回|基金)/u.test(transferDescription);
-  const refund = /^退款|退款到账|商户退款|交易退款/u.test(normalizedType)
+  const refund = /^退款|退款到账|商户退款|交易退款|(?:商户消费|商品消费|消费)[-—]?退款$/u.test(normalizedType)
     || Boolean(refundId) || directionText === '收入' && /退款/u.test(state)
     || notCounted && /^(?:退款成功|退款完成)$/u.test(state);
 
@@ -218,7 +232,7 @@ function statementTable(rows, headerIndex, layout, sheet) {
   const errors = [];
   const identityColumns = ['id', 'order', 'refundId', 'originalOrderId'].map(name => columns[name]);
   const neededColumns = [...identityColumns, ...dateColumns, ...currencyColumns,
-    ...['amount', 'direction', 'status', 'type', 'account'].map(name => columns[name])];
+    ...['amount', 'direction', 'status', 'type', 'account', 'merchant', 'description'].map(name => columns[name])];
   let recordCount = 0;
   for (const row of rows.slice(headerIndex + 1)) {
     const cells = trimTrailingBlank(row.cells);
@@ -226,7 +240,16 @@ function statementTable(rows, headerIndex, layout, sheet) {
     if (!cells.length && !row.unsafeCells?.some(index => neededColumns.includes(index))) continue;
     if (/^[-—=]{3,}$/u.test(start) && cells.length === 1) break;
     if (/^(?:共|合计|总计)\s*\d+\s*(?:笔|条|项)/u.test(start)) break;
-    if (headerColumns(row, layout)) continue;
+    // A second table with reordered fields must never be read using the first table's offsets.
+    if (cells.some(value => value.includes('时') && layout.date.includes(columnName(value)))) {
+      const repeated = headerColumns(row, layout);
+      if (repeated) {
+        if (repeated.names.length !== names.length || names.some((name, i) => repeated.names[i] !== name)) {
+          throw new Error(`第 ${row.line} 行的账单表头顺序或列名有变化，请分表导入。`);
+        }
+        continue;
+      }
+    }
     recordCount += 1;
     if (recordCount > MAX_ROWS) throw new Error('一次可预览 5,000 行，请分批导出。');
     try {
@@ -234,8 +257,8 @@ function statementTable(rows, headerIndex, layout, sheet) {
       const get = name => blankStatementField((cells[columns[name]] ?? '').trim());
       if (row.unsafeCells?.some(index => neededColumns.includes(index))) throw new Error('关键信息包含公式或读取错误');
       if (row.unsafeNumericIds?.some(index => identityColumns.includes(index))) throw new Error('Excel 数值单号精度不足，请以文本保留单号后重新导出');
-      const currencies = currencyColumns.map(index => columnName(blankStatementField((cells[index] ?? '').trim())));
-      if (currencies.some(currency => currency && !statementYuan.has(currency))) throw new Error('该行的币种包含非人民币或无法识别的值');
+      const currencies = currencyColumns.map(index => blankStatementField((cells[index] ?? '').trim()));
+      if (currencies.some(currency => currency && !isStatementYuan(currency))) throw new Error('该行的币种包含非人民币或无法识别的值');
       const status = get('status');
       const type = get('type');
       const description = get('description');
@@ -249,10 +272,9 @@ function statementTable(rows, headerIndex, layout, sheet) {
         throw new Error('商户、商品、支付方式或状态超出可保存长度');
       }
       const classification = classifyRow({ direction: cells[columns.direction] ?? '', type, description, merchant, status, refundId });
-      const { amountMinor, negative, restoredExcelCents } = parseStatementAmount(
-        get('amount'), row.moneyDisplayCells?.includes(columns.amount));
+      const { amountMinor, negative, restoredExcelCents } = parseStatementCellAmount(row, columns.amount);
       let { skipReason } = classification;
-      if (!skipReason && negative && classification.moneyDirection === 'incoming') {
+      if (!skipReason && negative && (classification.moneyDirection === 'incoming' || classification.kind === 'refund')) {
         skipReason = '负金额与收入方向冲突';
       }
       if (amountMinor === '0') skipReason = '平台金额为零';
@@ -314,27 +336,69 @@ function reversedTransactionIds(workspace) {
   return new Set(workspace.transactions.filter(tx => tx.kind === 'reversal').map(tx => tx.linkedTransactionId));
 }
 
-export function suggestClassification(workspace, row, reversed = reversedTransactionIds(workspace)) {
-  const rules = (workspace.rules ?? []).filter(rule => rule.direction === row.kind)
-    .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0));
-  for (const rule of rules) {
-    if (!isActiveCategory(workspace.categories, rule.categoryId, row.kind)) continue;
-    const haystack = normalized(row[rule.field] ?? '');
-    const needle = normalized(rule.text);
-    if ((rule.match === 'equals' && haystack === needle) || (rule.match === 'contains' && haystack.includes(needle))) {
-      return { categoryId: rule.categoryId, ruleId: rule.id };
+// Build once per immutable ledger snapshot. Keep only a representative transaction
+// and whether the supporting entries agree; never learn from the unconfirmed file.
+export function createClassificationAdvisor(workspace, reversed = reversedTransactionIds(workspace)) {
+  const active = new Map();
+  const enabled = (id, kind) => {
+    if (!active.has(id)) active.set(id, isActiveCategory(workspace.categories, id, kind));
+    return active.get(id);
+  };
+  const rules = (workspace.rules ?? []).filter(rule => enabled(rule.categoryId, rule.direction))
+    .map(rule => ({ ...rule, needle: normalized(rule.text), priority: rule.priority ?? 0 }))
+    .sort((left, right) => right.priority - left.priority);
+  const history = new Map();
+  function remember(key, tx, categoryId) {
+    const previous = history.get(key);
+    if (!previous) history.set(key, { categoryId, tx, count: 1 });
+    else {
+      previous.count += 1;
+      if (previous.categoryId !== categoryId) previous.ambiguous = true;
+      if (previous.tx.date <= tx.date) previous.tx = tx;
     }
   }
-  if (row.kind === 'expense' && /^(?:转账|提现|充值|交易)?(?:手续费|服务费)$/u.test(columnName(row.type ?? ''))
-    && isActiveCategory(workspace.categories, 'expense-fees', 'expense')) {
-    return { categoryId: 'expense-fees', ruleId: null };
+  for (const tx of workspace.transactions) {
+    if (!Object.hasOwn(FALLBACK_CATEGORIES, tx.kind) || reversed.has(tx.id) || tx.splits?.length !== 1) continue;
+    const merchant = normalized(tx.merchant ?? '');
+    const { categoryId } = tx.splits[0];
+    if (!merchant || categoryId === FALLBACK_CATEGORIES[tx.kind] || !enabled(categoryId, tx.kind)) continue;
+    remember(JSON.stringify([tx.kind, merchant]), tx, categoryId);
+    const note = normalized(tx.note ?? '');
+    if (note) remember(JSON.stringify([tx.kind, merchant, note]), tx, categoryId);
   }
-  const merchant = normalized(row.merchant ?? '');
-  const previous = merchant && workspace.transactions.findLast(tx =>
-    tx.kind === row.kind && !reversed.has(tx.id) && normalized(tx.merchant ?? '') === merchant && tx.splits?.length === 1
-    && isActiveCategory(workspace.categories, tx.splits[0].categoryId, row.kind)
-    && !tx.splits[0].categoryId.endsWith('-uncategorized'));
-  return { categoryId: previous?.splits[0].categoryId ?? `${row.kind}-uncategorized`, ruleId: null };
+  return row => {
+    const { kind } = row;
+    if (!Object.hasOwn(FALLBACK_CATEGORIES, kind)) return null;
+    const unresolved = { categoryId: FALLBACK_CATEGORIES[kind], ruleId: null, source: 'unresolved' };
+    const fields = { merchant: normalized(row.merchant ?? ''), description: normalized(row.description ?? '') };
+    let chosen;
+    for (const rule of rules) {
+      if (chosen && rule.priority < chosen.priority) break;
+      if (rule.direction !== kind) continue;
+      const value = fields[rule.field];
+      if (!(rule.match === 'equals' ? value === rule.needle : value.includes(rule.needle))) continue;
+      if (chosen && chosen.categoryId !== rule.categoryId) {
+        return { ...unresolved, ambiguous: true, reason: '同优先级规则建议不同分类，请核对' };
+      }
+      chosen ??= rule;
+    }
+    if (chosen) return { categoryId: chosen.categoryId, ruleId: chosen.id, source: 'rule',
+      reason: chosen.field === 'merchant' ? '命中商户规则' : '命中商品规则' };
+    if (kind === 'expense' && isStatementFee(row.type) && enabled('expense-fees', kind)) {
+      return { categoryId: 'expense-fees', ruleId: null, source: 'fee', reason: '账单标注手续费或服务费' };
+    }
+    const item = fields.description && history.get(JSON.stringify([kind, fields.merchant, fields.description]));
+    const prior = item || history.get(JSON.stringify([kind, fields.merchant]));
+    if (!prior) return { ...unresolved, reason: '没有匹配的规则或已分类记录' };
+    if (prior.ambiguous) return { ...unresolved, ambiguous: true, reason: '该商户曾使用不同分类，请核对' };
+    return { categoryId: prior.categoryId, ruleId: null, source: 'merchant',
+      reason: item ? '同商户、同商品历史分类一致' : '同商户历史分类一致',
+      transactionId: prior.tx.id, evidenceCount: prior.count };
+  };
+}
+
+export function suggestClassification(workspace, row, reversed) {
+  return createClassificationAdvisor(workspace, reversed)(row);
 }
 
 function sourceIdentity(row) {
@@ -358,6 +422,30 @@ const partiesKey = (kind, date, amountMinor, merchant) => JSON.stringify([kind, 
 const refundReceiptKey = (rawId, date, amountMinor) => JSON.stringify([rawId, date, amountMinor]);
 const ambiguousRefund = '同一交易单号的退款缺少可区分的退款单号或时间，暂不能入账。请核对原账单。';
 
+function chargeMatches(row, byOrder, byParty, provider) {
+  const matches = new Set();
+  const evidence = new Set();
+  const collect = records => {
+    for (const tx of records ?? []) {
+      if (evidence.size >= MAX_CHARGE_CANDIDATES) return;
+      if (tx.kind !== row.kind || matches.has(tx)) continue;
+      if (matches.size < MAX_CHARGE_CANDIDATES) matches.add(tx);
+      if (tx.date === row.date && tx.amountMinor === row.amountMinor && tx.accountId === row.accountId
+        && !hasStatementReceipt(tx, provider)) evidence.add(tx);
+    }
+  };
+  collect(byOrder.get(row.rawExternalId));
+  collect(byOrder.get(row.orderId));
+  if (row.merchant) {
+    const party = byParty.get(partiesKey(row.kind, row.date, row.amountMinor, row.merchant));
+    // Do not let ten already-receipted purchases hide a matching manual entry.
+    collect(party?.unclaimed.get(row.accountId));
+    if (matches.size < MAX_CHARGE_CANDIDATES) collect(party?.all);
+  }
+  const candidates = [...new Set([...evidence, ...matches])].slice(0, MAX_CHARGE_CANDIDATES);
+  return { candidates: candidates.map(tx => tx.id), evidenceCandidates: [...evidence].map(tx => tx.id) };
+}
+
 function trackRefundReceipt(receipts, conflictReasons, row) {
   const key = refundReceiptKey(row.rawExternalId, row.date, row.amountMinor);
   const time = row.timeKnown ? row.time : undefined;
@@ -380,20 +468,25 @@ export function prepareStatement(workspace, {
   const mappedAccounts = accountMap instanceof Map ? accountMap : new Map();
   const seen = new Map();
   const seenRaw = new Map();
+  const transferReceipts = new Map();
   const refundReceipts = new Map();
   const priorByOrder = new Map();
   const priorByParty = new Map();
   const conflictReasons = new Map();
   const reversed = reversedTransactionIds(workspace);
+  const classify = createClassificationAdvisor(workspace, reversed);
   for (const tx of workspace.transactions) {
     const receipts = transactionSources(tx);
     for (const source of receipts) {
       if (source.provider === provider) {
         const date = source.evidence?.date ?? tx.date;
         const amountMinor = source.evidence?.amountMinor ?? tx.amountMinor;
-        seen.set(source.identity ?? source.externalId, {
-          id: tx.id, amountMinor, date, direction: source.evidence?.direction,
-        });
+        const receipt = { id: tx.id, amountMinor, date, direction: source.evidence?.direction,
+          originalOrderId: source.evidence?.originalOrderId, accountLabel: source.evidence?.accountLabel };
+        seen.set(source.identity ?? source.externalId, receipt);
+        if (source.identity && tx.kind === 'transfer') {
+          pushIndex(transferReceipts, source.evidence?.statementId ?? source.externalId, receipt);
+        }
         if (!source.identity) pushIndex(seenRaw, source.externalId, { tx, source });
         if (tx.kind === 'refund') {
           const key = refundReceiptKey(source.evidence?.statementId ?? source.externalId, date, amountMinor);
@@ -405,24 +498,45 @@ export function prepareStatement(workspace, {
         pushIndex(priorByOrder, id, tx);
       }
     }
-    if (tx.merchant && !reversed.has(tx.id)) pushIndex(priorByParty, partiesKey(tx.kind, tx.date, tx.amountMinor, tx.merchant), tx);
+    if (tx.merchant && !reversed.has(tx.id) && ['expense', 'income'].includes(tx.kind)) {
+      const key = partiesKey(tx.kind, tx.date, tx.amountMinor, tx.merchant);
+      const party = priorByParty.get(key) ?? { all: [], unclaimed: new Map() };
+      if (party.all.length < MAX_CHARGE_CANDIDATES) party.all.push(tx);
+      if (!hasStatementReceipt(tx, provider)) pushIndex(party.unclaimed, tx.accountId, tx);
+      priorByParty.set(key, party);
+    }
   }
   const normalizedRows = rows.map(input => {
-    const row = { ...input, platformTransferDirection: input.transferDirection };
+    const platformTransferDirection = Object.hasOwn(input, 'platformTransferDirection')
+      ? input.platformTransferDirection : input.transferDirection;
+    const row = { ...input, platformTransferDirection, transferDirection: platformTransferDirection };
     const mapped = mappedAccounts.has(row.accountLabel) ? mappedAccounts.get(row.accountLabel) : accountId;
     row.accountId = accounts.has(mapped) ? mapped : null;
     const override = transferDirections[row.line];
-    if (!row.transferDirection && ['incoming', 'outgoing'].includes(override)) row.transferDirection = override;
+    if (row.kind === 'transfer' && !row.transferDirection && ['incoming', 'outgoing'].includes(override)) row.transferDirection = override;
     const identity = sourceIdentity(row);
     const rawId = row.rawExternalId || row.refundId;
     const externalId = rawId || `row-${batchId}-${row.line}`;
-    const incomingDirection = row.platformTransferDirection ?? row.moneyDirection
+    const incomingDirection = row.transferDirection ?? row.moneyDirection
       ?? (row.kind === 'refund' ? 'incoming' : null);
-    const entry = rawId ? seen.get(identity || externalId) : undefined;
+    let entry = rawId ? seen.get(identity || externalId) : undefined;
+    // The same transfer may be exported once with no direction and once with an explicit
+    // direction. Preserve both legitimate sides, but never book a known side twice.
+    if (!entry && row.kind === 'transfer' && rawId) {
+      entry = transferReceipts.get(rawId)?.find(receipt => receipt.direction && incomingDirection
+        ? receipt.direction === incomingDirection
+        : receipt.accountLabel && columnName(receipt.accountLabel) === columnName(row.accountLabel));
+    }
     let duplicateId = entry?.id;
+    const originalMismatch = row.kind === 'refund' && row.originalOrderId && entry?.originalOrderId
+      && entry.originalOrderId !== row.originalOrderId;
     const disputed = entry && !row.skipped && (entry.amountMinor !== row.amountMinor || entry.date !== row.date
-      || entry.direction && incomingDirection && entry.direction !== incomingDirection);
-    if (disputed && entry.line && !conflictReasons.has(entry.line)) conflictReasons.set(entry.line, null);
+      || entry.direction && incomingDirection && entry.direction !== incomingDirection || originalMismatch);
+    if (disputed) {
+      const reason = originalMismatch ? '同一退款凭证对应不同原单，请核对原账单' : null;
+      if (reason) conflictReasons.set(row.line, reason);
+      if (entry.line && !conflictReasons.has(entry.line)) conflictReasons.set(entry.line, reason);
+    }
     if (!duplicateId && identity && rawId) {
       duplicateId = (seenRaw.get(rawId) ?? []).find(({ tx, source }) => tx.kind === row.kind
         && (source.evidence?.date ?? tx.date) === row.date && tx.amountMinor === row.amountMinor
@@ -432,22 +546,21 @@ export function prepareStatement(workspace, {
     }
     if (!row.skipped && !duplicateId && rawId) {
       if (row.kind === 'refund' && row.rawExternalId) trackRefundReceipt(refundReceipts, conflictReasons, row);
-      seen.set(identity || externalId, {
+      const receipt = {
         id: `line:${row.line}`, line: row.line, amountMinor: row.amountMinor, date: row.date, direction: incomingDirection,
-      });
+        originalOrderId: row.originalOrderId, accountLabel: row.accountLabel,
+      };
+      seen.set(identity || externalId, receipt);
+      if (row.kind === 'transfer') pushIndex(transferReceipts, rawId, receipt);
     }
     const charge = ['expense', 'income'].includes(row.kind);
-    const candidates = charge
-      ? [...new Set([...(priorByOrder.get(row.orderId) ?? []), ...(priorByOrder.get(row.rawExternalId) ?? []),
-        ...(row.merchant ? priorByParty.get(partiesKey(row.kind, row.date, row.amountMinor, row.merchant)) ?? [] : [])])]
-        .filter(tx => tx.kind === row.kind).slice(0, 10)
-      : [];
-    const evidenceCandidates = candidates.filter(tx => tx.amountMinor === row.amountMinor
-      && tx.date === row.date && tx.accountId === row.accountId && !hasStatementReceipt(tx, provider)).map(tx => tx.id);
-    const category = charge ? suggestClassification(workspace, row, reversed) : null;
+    const { candidates, evidenceCandidates } = charge ? chargeMatches(row, priorByOrder, priorByParty, provider)
+      : { candidates: [], evidenceCandidates: [] };
+    const category = charge ? classify(row) : null;
     const disposition = row.skipped ? 'skipped' : disputed ? 'conflict' : duplicateId ? 'duplicate'
-      : !row.accountId || !charge || row.purchaseRefundStatus || row.restoredExcelCents || candidates.length || !rawId ? 'review' : 'ready';
-    return { ...row, externalId, identity, duplicateId, missingId: !rawId, candidates: candidates.map(tx => tx.id),
+      : !row.accountId || !charge || category.ambiguous || row.purchaseRefundStatus || row.restoredExcelCents
+        || candidates.length || !rawId ? 'review' : 'ready';
+    return { ...row, externalId, identity, duplicateId, missingId: !rawId, candidates,
       evidenceCandidates, category, disposition };
   });
   const reconciledRows = normalizedRows.map(row => {

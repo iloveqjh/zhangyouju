@@ -418,6 +418,16 @@ function centsFormat(id, format) {
   return /^[#0]+(?:,[#0]{3})*\.00$/.test(positive);
 }
 
+function unsupportedMoneyFormat(id, format) {
+  if (format === undefined) return [9, 10, 67, 68].includes(id);
+  // Preserve raw values for the sheet preview. Currency, percent and scaling
+  // tokens matter only when the user maps this numeric column to a CNY amount.
+  const tokens = format.normalize('NFKC')
+    .replace(/\[\$(?:¥|人民币|CNY|RMB)?(?:-[\w-]+)?\]/giu, '')
+    .replace(/¥/gu, '');
+  return /\p{Sc}|%|[0#?],(?![0#?])|美元|美金|港币|港元|日元|欧元|英镑|韩元|澳元|加元|新台币|新加坡元|\b(?:USD|HKD|EUR|GBP|JPY|KRW|AUD|CAD|TWD|SGD)\b/iu.test(tokens);
+}
+
 function parseStyles(xml) {
   const formats = new Map();
   const ids = [];
@@ -437,9 +447,11 @@ function parseStyles(xml) {
   });
   return ids.map(id => {
     const format = formats.get(id);
+    const unsupportedMoney = unsupportedMoneyFormat(id, format);
     return {
       ...dateStyle(id, format),
-      cents: centsFormat(id, format),
+      unsupportedMoney,
+      cents: !unsupportedMoney && centsFormat(id, format),
       padding: /^0{2,32}$/.test(format ?? '') ? format.length : 0,
     };
   });
@@ -536,6 +548,7 @@ function cellValue(cell, strings, styles, date1904, row) {
       }
     } else if (number !== null) {
       row.numericCells.push(column);
+      if (style?.unsupportedMoney) (row.unsupportedMoneyCells ??= []).push(column);
       if (style?.cents) row.moneyDisplayCells.push(column);
       const identifier = /^\d+$/.test(number) ? number.padStart(style?.padding ?? 0, '0') : number;
       // Padding zeros come from the display format, not from unstable numeric digits.

@@ -152,6 +152,40 @@ test('known original IDs suppress unrelated same-merchant refunds and disclose e
   ]);
 });
 
+test('明确平台原单时，不能把退款凭证附到另一平台碰巧同号的消费', () => {
+  const state = applyOperations(workspace(), [
+    entry('wx', 'expense', { source: source('SAME-ID') }),
+    entry('ali', 'expense', { source: { provider: 'alipay', externalId: 'SAME-ID' } }),
+    entry('wx-refund', 'refund', { linkedTransactionId: 'wx' }),
+    entry('ali-refund', 'refund', { linkedTransactionId: 'ali' }),
+  ]);
+  const [pick] = preview(state, [row(3, 'refund', { originalOrderId: 'SAME-ID' })]).rows;
+  assert.deepEqual(pick.evidenceCandidates, ['wx-refund']);
+  assert.deepEqual(pick.refundCandidates.map(item => item.transactionId), ['wx']);
+});
+
+test('原消费未映射或有标识冲突时，禁止自动退回到相同商户的其他原单', () => {
+  const state = applyOperations(workspace(), [entry('unrelated', 'expense')]);
+  for (const blocked of [{ accountId: null }, { disposition: 'conflict' }]) {
+    const listed = preview(state, [
+      row(2, 'expense', { ...blocked, rawExternalId: 'BLOCKED' }),
+      row(3, 'refund', { merchant: '合成商户', originalOrderId: 'BLOCKED' }),
+    ]);
+    assert.deepEqual(listed.rows[1].refundCandidates, []);
+  }
+});
+
+test('大量无法覆盖此次退款的同商户历史订单不会挤掉仍可退款的手动候选', () => {
+  const state = applyOperations(workspace(), [
+    ...Array.from({ length: 20 }, (_, i) => entry(`small-${i}`, 'expense', { amountMinor: '20' })),
+    entry('eligible', 'expense', { merchant: '另一商户', amountMinor: '100' }),
+  ]);
+  const [refund] = preview(state, [row(3, 'refund', { merchant: '合成商户', amountMinor: '50' })]).rows;
+  assert.equal(refund.refundCandidates.length, 15);
+  assert.equal(refund.refundCandidates[0].transactionId, 'eligible');
+  assert.equal(refund.refundCandidates[0].eligible, true);
+});
+
 test('manual refund searches find older expenses by ledger or receipt fields beyond the default candidates', () => {
   const state = applyOperations(workspace(), [
     entry('old-ledger-id', 'expense', {
