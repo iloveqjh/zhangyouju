@@ -40,14 +40,14 @@ function comparisonRange(period, current) {
 // Conservative local grammar. Never interpret a merchant, note, or a model-generated
 // command as a program. An unrecognised qualifier must not turn into a global total.
 const questions = [
-  ['compare', /^(?:环比|对比|月度对比|收支变化|(?:跟|和|相比|比|对比)?上个?月(?:相比)?(?:多花了多少|少花了多少|差多少|比怎么样|有什么变化|有什么不同|对比|相比)|(?:为什么)?(?:支出|开销|花费)(?:变化|增加了多少|变多了|变少了))$/u],
-  ['overview', /^(?:收支(?:情况|总结|概览|是多少|怎么样|分析)?|概览|总结|月报|净收支|结余(?:多少|了多少)?|存下了多少(?:钱)?|还剩多少(?:钱)?)$/u],
+  ['compare', /^(?:环比|对比|月度对比|收支变化|(?:净?支出|开销|消费|收入)?(?:跟|和|相比|比|对比)?上个?月(?:相比)?(?:多花了?多少|少花了?多少|[多少]了?多少|差多少|比怎么样|有什么变化|有什么不同|对比|相比)|(?:为什么)?(?:支出|开销|花费)(?:变化|增加了多少|变多了|变少了))$/u],
+  ['overview', /^(?:收支(?:情况|总结|概览|是多少|怎么样|分析)?|概览|总结|月报|净收支|结余(?:多少|了多少)?|存下了多少(?:钱)?)$/u],
   ['largest', /^(?:(?:最大|最高)(?:的)?(?:一笔|几笔)?(?:开销|消费|支出)(?:是哪些|是什么|是多少)?|哪(?:一笔|几笔|笔)(?:支出|消费)?(?:花得最多|最大|最高)|大额支出)$/u],
   ['review', /^(?:未分类(?:的)?(?:交易|流水|账单|收支)?|待整理|有哪些未分类(?:的)?(?:交易|流水|账单)?|哪些(?:交易|流水|账单)?(?:还)?没(?:有)?分类|整理(?:一下)?(?:流水|账单|分类|未分类(?:流水|账单)?)?)$/u],
-  ['accounts', /^(?:(?:各个?|所有)?账户(?:余额|还?有多少)|余额(?:多少|是多少)?|净资产|资金余额)$/u],
+  ['accounts', /^(?:(?:各个?|所有)?账户(?:余额|还?有多少|还?剩多少)|还?剩多少|余额(?:多少|是多少)?|净资产|资金余额)$/u],
   ['refunds', /^(?:退款(?:明细|情况|总额|多少|有多少|是多少|了多少)?|退(?:回)?了多少(?:款|钱)?|有哪些退款)$/u],
   ['income', /^(?:收入(?:明细|来源|情况|有多少|多少|是多少)?|赚(?:了)?多少|钱从哪(?:里|儿)?来(?:的)?)$/u],
-  ['spending', /^(?:净?支出(?:明细|分布|分类|多少|是多少|情况)?|消费(?:明细|多少|情况)?|开销|花(?:费)?(?:了)?多少|钱(?:都)?花(?:到|在|去)?哪(?:里|儿)?(?:了|最多)?|哪(?:一)?类花(?:得|的)?最多)$/u],
+  ['spending', /^(?:净?支出(?:明细|分布|分类|多少|是多少|情况)?|消费(?:明细|多少|情况)?|开销|花(?:费)?(?:了)?多少|钱(?:都)?花(?:到|在|去)?哪(?:里|儿)?(?:了|最多)?|哪(?:一|个)?类(?:别)?(?:花(?:得|的)?|支出|消费)最多)$/u],
 ];
 
 export function parseQuestion(question, categories = []) {
@@ -58,9 +58,14 @@ export function parseQuestion(question, categories = []) {
   let period = 'current';
   if (!compare.test(text) && /^上个?月/u.test(text)) period = 'previous';
   if (!compare.test(text)) text = text.replace(/^(?:这(?:个)?月|本月|上个?月|当月)(?:里|的)?我?/u, '');
-  text = text.replace(/(?:块钱|元|钱)$/u, '');
+  text = text.replace(/^(?:一共|总共|合计)/u, '').replace(/(?:块钱|元|钱)$/u, '');
   const intent = questions.find(([, pattern]) => pattern.test(text))?.[0];
   if (intent) return { intent, period };
+  const named = /^(商户|标签|事项)[:：]?(.+?)(?:的)?(净?支出|收入|花了多少|净承担)(?:多少|是多少)?$/u.exec(text);
+  if (named && (named[3] !== '净承担' || named[1] === '事项')) {
+    return { intent: named[3] === '收入' ? 'income' : 'spending', period,
+      filter: { kind: named[1], name: named[2], personalCost: named[3] === '净承担' } };
+  }
   const category = /^(.+?)(?:的)?(净?支出|收入|花了多少|消费|赚了多少)(?:多少|是多少)?$/u.exec(text);
   if (category) {
     const income = ['收入', '赚了多少'].includes(category[2]);
@@ -132,7 +137,7 @@ function largestPurchases(snapshot, result) {
 
 export function reviewQueue(snapshot, range) {
   const links = new Set(snapshot.transactions.map(tx => tx.linkedTransactionId).filter(Boolean));
-  const reversed = new Set(snapshot.transactions.filter(tx => tx.kind === 'reversal').map(tx => tx.linkedTransactionId));
+  const reversed = new Set(snapshot.transactions.filter(tx => tx.kind === 'reversal' && tx.date <= range.to).map(tx => tx.linkedTransactionId));
   return snapshot.transactions.filter(tx => tx.date >= range.from && tx.date <= range.to
     && Object.hasOwn(FALLBACK_CATEGORIES, tx.kind) && !reversed.has(tx.id)
     && tx.splits.some(split => split.categoryId === FALLBACK_CATEGORIES[tx.kind]))
@@ -140,12 +145,51 @@ export function reviewQueue(snapshot, range) {
     .sort((a, b) => Number(a.locked) - Number(b.locked) || b.tx.date.localeCompare(a.tx.date));
 }
 
-export function analyzeLedger(snapshot, { period, through, intent = 'overview', categoryId }) {
+function filteredContributions(snapshot, result, intent, filter) {
+  const normalize = name => name.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+  const key = normalize(filter.name);
+  const field = filter.personalCost ? 'personalCostMinor' : intent === 'income' ? 'incomeMinor' : 'expenseMinor';
+  const label = filter.personalCost ? '净承担' : intent === 'income' ? '收入' : '净支出';
+  const lookup = items => {
+    const found = items.filter(item => normalize(item.name) === key);
+    if (found.length !== 1) throw new LedgerError('unknown_reference', '没有找到唯一匹配的名称，请检查输入。');
+    return found[0];
+  };
+  let name, entries;
+  if (filter.kind === '事项') {
+    const project = lookup(snapshot.projects);
+    name = project.name;
+    entries = result.byProject.find(row => row.projectId === project.id)?.transactions ?? [];
+  } else {
+    const tag = filter.kind === '标签' ? lookup(snapshot.tags) : null;
+    const merchants = tag ? [] : [...new Set(snapshot.transactions.map(tx => tx.merchant).filter(Boolean))];
+    name = tag ? tag.name : lookup(merchants.map(merchant => ({ name: merchant }))).name;
+    const byId = new Map(snapshot.transactions.map(tx => [tx.id, tx]));
+    entries = result.details.filter(row => {
+      let tx = byId.get(row.transactionId);
+      if (tx.kind === 'reversal') tx = byId.get(tx.linkedTransactionId);
+      if (tx.kind === 'refund') tx = byId.get(tx.linkedTransactionId);
+      return tag ? tx.tagIds.includes(tag.id) : tx.merchant === name;
+    });
+  }
+  const transactions = entries.filter(row => row[field] !== '0')
+    .map(row => ({ transactionId: row.transactionId, amountMinor: row[field] }));
+  const amountMinor = transactions.reduce((sum, row) => sum + BigInt(row.amountMinor), 0n).toString();
+  return { title: filter.kind + ' · ' + name + ' · ' + label, amountMinor, transactions };
+}
+
+export function analyzeLedger(snapshot, { period, through, intent = 'overview', categoryId, filter }) {
   if (!ASSISTANT_INTENTS.includes(intent)) throw new LedgerError('invalid_intent', '无法识别此次查询');
   const range = monthRange(period, through);
   const base = { version: snapshot.revision, currency: snapshot.currency, intent, period, range };
+  if (filter !== undefined && (!['spending', 'income'].includes(intent) || categoryId !== undefined
+    || !['事项', '商户', '标签'].includes(filter?.kind) || typeof filter.name !== 'string' || !filter.name
+    || (filter.personalCost && (filter.kind !== '事项' || intent !== 'spending')))) {
+    throw new LedgerError('invalid_filter', '请指定一个有效的收支查询条件');
+  }
   if (intent === 'review') return { ...base, queue: reviewQueue(snapshot, range) };
   const current = report(snapshot, range);
+  if (filter) return { ...base, filtered: filteredContributions(snapshot, current, intent, filter) };
   if (categoryId !== undefined) {
     const category = snapshot.categories.find(item => item.id === categoryId);
     if (!category || intent !== (category.direction === 'income' ? 'income' : 'spending')) {

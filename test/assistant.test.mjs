@@ -77,6 +77,9 @@ test('大额排名按本月原消费扣截至当日退款，忽略上月原单�
   const review = analyzeLedger(ledger, { ...input, intent: 'review' });
   assert.deepEqual(review.queue.map(row => row.tx.id), ['coffee', 'salary']);
   assert.equal(analyzeLedger(ledger, { period: '2024-02', intent: 'review' }).queue.find(item => item.tx.id === 'old').locked, true);
+  const beforeReversal = analyzeLedger(ledger, { ...input, through: '2024-03-06', intent: 'review' });
+  assert.equal(beforeReversal.queue.find(item => item.tx.id === 'cancel').locked, true);
+  assert.equal(parseQuestion('还剩多少钱？').intent, 'accounts');
 });
 
 test('本地只识别支持的问题，未知筛选和同名分类不误答成总金额', () => {
@@ -91,4 +94,22 @@ test('本地只识别支持的问题，未知筛选和同名分类不误答成�
     assert.equal(parseQuestion(text, empty.categories), null);
   }
   assert.equal(parseQuestion('餐饮花了多少', empty.categories.concat(empty.categories)), null);
+});
+test('按商户、事项、标签查询，退回款项沿用原交易归属，专项支持只计入净承担', () => {
+  const snapshot = applyOperations(empty, [
+    { id: 't', type: 'tag.add', data: { name: '学习' } },
+    { id: 'p', type: 'project.add', data: { name: '教材' } },
+    tx('buy', '2024-03-01', '5000', 'expense', { projectId: 'p', tagIds: ['t'], merchant: '书店' }),
+    tx('paid', '2024-03-02', '1000', 'income', { projectId: 'p', projectFunding: true }),
+    tx('return', '2024-03-03', '1500', 'refund', { linkedTransactionId: 'buy', merchant: '退款渠道' }),
+    tx('other', '2024-03-04', '1000'),
+  ]);
+  for (const [question, expected] of [['本月商户书店支出', '3500'], ['事项教材净承担', '2500'],
+    ['标签学习花了多少', '3500'], ['事项教材收入', '1000']]) {
+    const route = parseQuestion(question, snapshot.categories);
+    const { filtered } = analyzeLedger(snapshot, { ...input, ...route, period: input.period });
+    assert.equal(filtered.amountMinor, expected);
+    assert.equal(sum(filtered.transactions), expected);
+  }
+  assert.throws(() => analyzeLedger(snapshot, { ...parseQuestion('商户不存在支出'), ...input }), { code: 'unknown_reference' });
 });

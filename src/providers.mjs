@@ -91,6 +91,13 @@ const adapters = {
   },
 };
 
+export function configuredProviders({ env = process.env } = {}) {
+  return Object.keys(adapters).filter(provider => {
+    const adapter = adapters[provider];
+    return env[adapter.modelVariable]?.trim() && env[adapter.keyVariable]?.trim();
+  });
+}
+
 function requireRemote(provider, consent) {
   if (typeof provider !== 'string' || !Object.hasOwn(adapters, provider)) {
     throw new ProviderError('unknown_provider', '外部模型仅支持 openai 或 anthropic');

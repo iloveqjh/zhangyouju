@@ -614,6 +614,7 @@ function reportAmounts(income, expense, refund) {
     incomeMinor: income.toString(),
     expenseMinor: expense.toString(),
     refundMinor: refund.toString(),
+    grossExpenseMinor: (expense + refund).toString(),
     netMinor: (income - expense).toString(),
   };
 }
@@ -621,7 +622,6 @@ function reportAmounts(income, expense, refund) {
 function projectAmounts(income, expense, refund, funding) {
   return {
     ...reportAmounts(income, expense, refund),
-    grossExpenseMinor: (expense + refund).toString(),
     earmarkedFundingMinor: funding.toString(),
     personalCostMinor: (expense - funding).toString(),
   };
@@ -709,7 +709,6 @@ export function report(state, input = {}) {
   return {
     currency: state.currency,
     ...reportAmounts(income, expense, refund),
-    grossExpenseMinor: (expense + refund).toString(),
     byCategory: [...categoryTotals.values()].filter(row => row.transactions.size).map(row => ({
       categoryId: row.category.id,
       direction: row.category.direction,

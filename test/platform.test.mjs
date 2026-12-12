@@ -157,6 +157,17 @@ test('file-backed data persists exact strings and uses the same ledger report', 
   });
   store.push(workspaceId, token, { baseVersion: 0, operations: [income('2026-11-01'), income('2026-11-02')] });
   const grant = store.issue(workspaceId, token, { role: 'ledger:read', label: '测试报表' });
+  const limited = store.issue(workspaceId, token, { role: 'ledger:brief', label: '本月报表', period: '2026-11' });
+  const agentDb = openStore(path, { readOnly: true });
+  const client = createLedgerMcp({ store: agentDb, workspaceId, token: limited.token });
+  const send = (method, params) => client(JSON.stringify({ id: 1, jsonrpc: '2.0', method, params }));
+  send('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {} });
+  client('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+  const readMonth = () => send('tools/call', { name: 'ledger_monthly_brief', arguments: { period: '2026-11' } }).result;
+  assert.equal(readMonth().structuredContent.incomeMinor, '18014398509481986');
+  store.revoke(workspaceId, token, limited.id);
+  assert.equal(readMonth().isError, true);
+  agentDb.close();
   store.close();
   store = openStore(path);
   const summary = store.summary(workspaceId, grant.token, {});
@@ -311,6 +322,8 @@ test('云端意图识别默认关闭，启用后验证同源、逐次同意和�
   const input = { provider: 'openai', question: '帮我看看花销', consent: true };
   const disabled = await harness(t);
   assert.equal((await post(disabled.origin, input)).status, 404);
+  const capabilities = async origin => (await fetch(origin + '/v1/assistant/providers', { method: 'POST', headers: { origin } })).json();
+  assert.deepEqual(await capabilities(disabled.origin), { providers: [] });
   const outgoing = [];
   const route = { intent: 'spending', period: 'current' };
   const { origin } = await harness(t, { assistantOptions: {
@@ -329,6 +342,7 @@ test('云端意图识别默认关闭，启用后验证同源、逐次同意和�
   assert.equal((await post(origin, { ...input, question: '我花了123元' })).status, 400);
   assert.equal((await post(origin, { ...input, question: 'x'.repeat(3000) })).status, 413);
   assert.equal(outgoing.length, 0);
+  assert.deepEqual(await capabilities(origin), { providers: ['openai'] });
   const res = await post(origin, input);
   assert.deepEqual(await res.json(), route);
   assert.equal(res.headers.get('cache-control'), 'no-store');

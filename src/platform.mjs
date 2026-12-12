@@ -9,7 +9,7 @@ import { CompanyBackupAccessError } from './company-backup-access.mjs';
 import { MAX_COMPANY_BACKUP_BYTES } from './company-cloud-backup.mjs';
 import { MAX_SYNC_BODY_BYTES } from './local.mjs';
 import { monthlyBrief, PERIOD_PATTERN } from './assistant.mjs';
-import { ProviderError, routeAssistantQuestion } from './providers.mjs';
+import { configuredProviders, ProviderError, routeAssistantQuestion } from './providers.mjs';
 
 const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 const memberRoles = ['owner', 'editor', 'viewer'];
@@ -43,6 +43,7 @@ const publicPaths = new Map([
   ['/index.html', 'public/index.html'],
   ['/app.mjs', 'public/app.mjs'],
   ['/assistant-view.mjs', 'public/assistant-view.mjs'],
+  ['/assistant-demo.mjs', 'public/assistant-demo.mjs'],
   ['/brief-grants.mjs', 'public/brief-grants.mjs'],
   ['/assistant.css', 'public/assistant.css'],
   ['/src/assistant.mjs', 'src/assistant.mjs'],
@@ -463,12 +464,15 @@ export function createHttpServer({ store, bootstrapToken, hosts = [], assistantO
   const allowedHosts = new Set([...localHosts, ...hosts.map(host => host.toLowerCase().trim())]);
 
   async function handleAssistant(request, response, url) {
-    if (!assistantOptions) throw new PlatformError(404, 'not_enabled', '未启用云端识别，可继续使用本地查询');
     if (!isSameLoopbackOrigin(request, server.address())) {
       throw new PlatformError(403, 'forbidden_origin', '云端识别仅接受本机同源请求');
     }
     if (request.method !== 'POST') methodNotAllowed(response, ['POST']);
     if (url.search) throw new PlatformError(400, 'invalid_url', '请求地址不接受查询参数');
+    if (url.pathname === '/v1/assistant/providers') {
+      return json(response, 200, { providers: assistantOptions ? configuredProviders(assistantOptions) : [] });
+    }
+    if (!assistantOptions) throw new PlatformError(404, 'not_enabled', '未启用云端识别，可继续使用本地查询');
     const input = await readJson(request, 2048);
     if (Object.keys(input).some(key => !['question', 'provider', 'consent'].includes(key))) {
       throw new PlatformError(400, 'invalid_input', '仅接受问题、模型服务商和本次授权');
@@ -541,7 +545,7 @@ export function createHttpServer({ store, bootstrapToken, hosts = [], assistantO
     const { method } = request;
     const token = readBearer(request.headers.authorization);
 
-    if (pathname === '/v1/assistant/route') return handleAssistant(request, response, url);
+    if (pathname === '/v1/assistant/route' || pathname === '/v1/assistant/providers') return handleAssistant(request, response, url);
     if (pathname === '/v1/company-assist') return handleCompanyAssistant(request, response);
     const companyBackup = /^\/v1\/company-backups\/([^/]+)\/(list|save|restore)$/u.exec(pathname);
     if (companyBackup) return handleCompanyBackup(request, response, url, companyBackup, token);
