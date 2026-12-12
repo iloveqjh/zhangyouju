@@ -1,5 +1,8 @@
 import { applyOperations, createOperation, formatMinor, isActiveCategory, parseMinor, randomId, report, transactionSources, validateWorkspace } from '/src/core.mjs';
-import { MAX_IMPORT_BYTES, planStatement, prepareStatement, readStatementFile, summarizeStatementOperations } from '/src/imports.mjs';
+import { createClassificationAdvisor, MAX_IMPORT_BYTES, planStatement, prepareStatement, readStatementFile, summarizeStatementOperations } from '/src/imports.mjs';
+import { buildWatch } from '/src/watch.mjs';
+import { createWatchView } from '/watch-view.mjs';
+import { openReceiptDialog } from '/receipt-view.mjs';
 import { planImportedBatchReversal } from '/src/reconciliation.mjs';
 import { createCompanyUi, companyRoutes } from '/company-view.mjs';
 import { createCompanyBankDemo, createCompanyDemo } from '/company-demo.mjs';
@@ -10,7 +13,7 @@ import { openBriefGrants } from '/brief-grants.mjs';
 import { createCompanyBackup, newCompanyDevice, readCompanyBackup } from '/src/company-device.mjs';
 import {
   applyDeviceOperations, checkDeviceRemoteHistory, createBackup, ensureDeviceWorkspace, listDeviceWorkspaces, mergeDeviceOperations, newDeviceWorkspace,
-  openLedgerDevice, planDeviceSyncBatch, readBackup, writeDeviceWorkspace,
+  devicePreferences, openLedgerDevice, planDeviceSyncBatch, readBackup, writeDeviceWorkspace,
 } from '/src/local.mjs';
 
 const main = document.querySelector('#main');
@@ -21,7 +24,7 @@ const dialog = document.querySelector('#dialog');
 const androidApp = globalThis.Capacitor?.getPlatform?.() === 'android';
 const nativeApp = androidApp || location.protocol === 'capacitor:';
 const labels = { expense: '支出', income: '收入', transfer: '转账', refund: '退款', reversal: '冲正', opening: '期初余额' };
-const pages = ['overview', 'transactions', 'reports', 'accounts', 'import', 'settings', 'assistant'];
+const pages = ['overview', 'transactions', 'reports', 'accounts', 'import', 'settings', 'assistant', 'watch'];
 const themes = { campus: '江粤校园', forest: '森林绿', ocean: '海湾蓝', midnight: '夜幕紫', custom: '自定义' };
 const themeKey = 'ledger-theme-v1';
 const activeWorkspaceKey = 'ledger-active-id';
@@ -209,6 +212,9 @@ function renderOverview() {
   const monthly = monthReport();
   const latest = sortedTransactions().filter(tx => tx.kind !== 'opening' && tx.date <= today).slice(0, 4);
   const balances = monthly.balances;
+  const insight = buildWatch(book(), { period: today.slice(0, 7), through: today, preferences: record.preferences?.watch });
+  const headline = insight.alertCount ? `${insight.alertCount} 项待核对` : insight.total
+    ? (BigInt(insight.total.remainingMinor) < 0n ? '已超预算' : '剩余 ' + money(insight.total.remainingMinor)) : '';
   main.innerHTML = `${heading('账本总览', importLink)}
     <section class="panel period-summary" aria-labelledby="overview-period">
       <div class="section-head"><div><h2 id="overview-period">${Number(today.slice(5, 7))} 月收支</h2>
@@ -219,6 +225,8 @@ function renderOverview() {
         退款 ${money(monthly.refundMinor)}</button>` : ''}
     </section>
     ${assistant.home(today)}
+    <div class="ledger-shortcuts"><a href="#watch" class="button">预算与提醒${headline ? `<small>${headline}</small>` : ''}</a>
+      <button type="button" class="button" data-action="receipt">识别票据</button></div>
     <div class="overview-grid dashboard-grid">
       <section class="panel"><div class="section-head"><h2>账户余额</h2><a href="#accounts">全部账户</a></div>
       ${accountRows(balances.slice(0, 3))}</section>
@@ -405,7 +413,7 @@ function updateImportPreview() {
   Object.assign(preview, prepareStatement(book(), {
     provider: preview.provider, rows: sheet.rows, errors: sheet.errors, sheet: sheet.name, format: preview.file.format,
     batchId: preview.batchId, accountMap: preview.accountMap, transferDirections: preview.directions,
-    refundQueries: preview.refundQueries,
+    refundQueries: preview.refundQueries, memory: record.preferences?.memory,
   }));
 }
 
@@ -508,7 +516,7 @@ function renderImportRow(row) {
   if (row.restoredExcelCents) tags.push('已按 Excel 的两位小数显示恢复金额，请核对');
   if (row.purchaseRefundStatus) tags.push('原单有退款状态，请确认是否有独立退款行');
   if (selectable && !attached && !choice.category && row.category?.reason
-    && (row.category.ambiguous || ['merchant', 'fee'].includes(row.category.source))) tags.push(row.category.reason);
+    && (row.category.ambiguous || ['merchant', 'fee', 'memory'].includes(row.category.source))) tags.push(row.category.reason);
   if (row.kind === 'transfer' && row.transferDirection && !row.transferCandidates?.length) {
     tags.push('未找到同额对手流水，核对到账金额及手续费后再入账');
   }
@@ -901,6 +909,7 @@ function render() {
   document.querySelector('.header-settings').href = company ? '#company-settings' : '#settings';
   const current = page();
   if (current !== 'assistant') assistant.reset();
+  if (current !== 'watch') watch.reset();
   document.querySelectorAll('.nav a, .header-settings').forEach(link => {
     if (link.hash === `#${current}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -911,7 +920,7 @@ function render() {
     return;
   }
   ({overview: renderOverview, transactions: renderTransactions, reports: renderReports, accounts: renderAccounts,
-    import: renderImport, settings: renderSettings, assistant: assistant.render})[current]();
+    import: renderImport, settings: renderSettings, assistant: assistant.render, watch: watch.render})[current]();
 }
 
 function openDialog(title, content) {
@@ -948,6 +957,7 @@ function bookingFields(kind, stored = {}) {
       : `<div class="wide booking-splits"><div class="split-head"><button class="text-button" type="button" data-action="split"${splitCount >= 20 ? ' disabled' : ''}>＋ 增加一项</button>
         ${splitCount > 1 ? '<button class="text-button" type="button" data-action="remove-split">移除末项</button>' : ''}</div>${splits}</div>`}
     <label class="${kind === 'transfer' ? '' : 'wide'}">商户<input name="merchant" maxlength="120" value="${safe(stored.merchant)}"></label>
+    <button type="button" class="text-button wide" data-action="suggest-category" hidden></button>
     ${kind === 'transfer' && book().accounts.length < 2 ? '<p class="muted wide">转账需要两个账户。可在「账户」中先添加一个。</p>' : ''}
     <details class="wide book-options"${stored.optionsOpen ? ' open' : ''}><summary>事项、标签与备注</summary><div class="form-grid">
       <label class="wide">事项<select name="projectId">${placeholder('', '无')}${options(book().projects, stored.projectId)}</select></label>
@@ -959,10 +969,24 @@ function bookingFields(kind, stored = {}) {
     <div class="wide booking-save"><button class="primary">保存交易</button></div>`;
 }
 
-function bookingDialog() {
+function bookingDialog(stored = {}) {
   splitCount = 1;
-  activeKind = 'expense';
-  openDialog('记一笔', `<form data-form="book" class="form-grid booking-form">${bookingFields(activeKind)}</form>`);
+  activeKind = stored.kind || 'expense';
+  openDialog('记一笔', `<form data-form="book" class="form-grid booking-form">${bookingFields(activeKind, stored)}</form>`);
+  suggestBooking(dialog.querySelector('form'));
+}
+
+function suggestBooking(form) {
+  const button = form.querySelector('[data-action="suggest-category"]');
+  button.hidden = true;
+  if (splitCount !== 1 || activeKind === 'transfer' || !form.elements.merchant.value.trim()) return;
+  const pick = createClassificationAdvisor(book(), undefined, record.preferences?.memory)({
+    kind: activeKind, merchant: form.elements.merchant.value, description: form.elements.note.value,
+  });
+  if (!pick || pick.source === 'unresolved' || pick.categoryId === form.elements['category-1'].value) return;
+  button.dataset.id = pick.categoryId;
+  button.textContent = pick.reason + ' · 改用' + categoryPath(pick.categoryId);
+  button.hidden = false;
 }
 
 function sourceDetails(source) {
@@ -1013,7 +1037,10 @@ function drilldown(title, details) {
 
 async function refreshRecords(id) {
   records = await listDeviceWorkspaces(device);
-  if (record?.id !== id) assistant.reset();
+  if (record?.id !== id) {
+    assistant.reset();
+    watch.reset();
+  }
   record = records.find(item => item.id === id) ?? records[0];
   localStorage.setItem(activeWorkspaceKey, record.id);
   sessionStorage.setItem(activeWorkspaceKey, record.id);
@@ -1090,10 +1117,28 @@ async function updateCompanyRecord(change) {
   await refreshRecords(id);
 }
 
+async function updatePreferences(key, value) {
+  if (busy || isCompany() || !['watch', 'memory'].includes(key)) throw new Error('当前无法保存设置，请稍后重试。');
+  const { id, sequence } = record;
+  setBusy(true);
+  try {
+    await writeDeviceWorkspace(device, id, sequence, item => ({
+      ...item, preferences: devicePreferences(item.snapshot, { ...item.preferences, [key]: value }),
+    }));
+    await refreshRecords(id);
+    if (preview && key === 'memory') updateImportPreview();
+  } finally {
+    setBusy(false);
+  }
+}
+
 const companyUi = createCompanyUi({ getRecord: () => record, update: updateCompanyRecord, openDialog, money, safe, localDay,
   restoreBackup: backup => activateCompany(readCompanyBackup(backup, randomId())) });
 const assistant = createAssistantView({ root: main, getRecord: () => record, money, safe, localDay, categoryPath,
-  categoryOptions, accountName, labels, dialog, openDialog, saveOps, nativeApp, isBusy: () => busy, status });
+  categoryOptions, accountName, labels, dialog, openDialog, saveOps, nativeApp, isBusy: () => busy, status,
+  updatePreferences, bookingDialog, openWatch: month => { watch.selectPeriod(month); location.hash = '#watch'; } });
+const watch = createWatchView({ root: main, getRecord: () => record, money, safe, localDay, categoryPath,
+  categoryOptions, dialog, openDialog, isBusy: () => busy, status, updatePreferences });
 
 async function activateCompany(fresh, route = '#company-overview') {
   await writeDeviceWorkspace(device, fresh.snapshot.id, null, () => fresh);
@@ -1135,7 +1180,7 @@ async function joinWorkspace(id, token) {
       if (!item.connected && remote.version !== 0) throw new Error('本地账本和服务器都有数据，请先备份本地账本。');
       return { ...item, connected: true };
     }
-    return { snapshot: remote.snapshot, pending: [], serverVersion: remote.version, connected: true };
+    return { ...item, snapshot: remote.snapshot, pending: [], serverVersion: remote.version, connected: true };
   });
   tokens.set(id, token);
   await refreshRecords(id);
@@ -1307,7 +1352,9 @@ async function formAction(form, fields, data) {
       const copy = { ...snapshot, id: randomId() };
       validateWorkspace(copy);
       const switchingFromCompany = isCompany();
-      await writeDeviceWorkspace(device, copy.id, null, () => ({ snapshot: copy, pending: [], serverVersion: 0, connected: false, restored: true }));
+      const preferences = devicePreferences(copy, decoded.preferences);
+      await writeDeviceWorkspace(device, copy.id, null, () => ({ snapshot: copy, preferences, demo: decoded.demo === true,
+        pending: [], serverVersion: 0, connected: false, restored: true }));
       await refreshRecords(copy.id);
       if (switchingFromCompany) history.replaceState(null, '', '#overview');
       preview = null;
@@ -1385,6 +1432,7 @@ document.addEventListener('change', async event => {
     return;
   }
   const form = field.form;
+  if (form?.dataset.form === 'book' && ['merchant', 'note', 'category-1'].includes(field.name)) suggestBooking(form);
   if (form?.dataset.form === 'book' && field.name === 'kind') {
     activeKind = field.value;
     splitCount = 1;
@@ -1453,6 +1501,13 @@ document.addEventListener('click', async event => {
       return;
     }
     switch (action) {
+      case 'receipt':
+        return openReceiptDialog({ openDialog, dialog, getRecord: () => record, safe, localDay, nativeApp,
+          onPersonal: bookingDialog, onCompany: result => { companyUi.acceptReceipt(result); render(); } });
+      case 'suggest-category':
+        button.form.elements['category-1'].value = id;
+        button.hidden = true;
+        break;
       case 'assistant-demo': {
         setBusy(true);
         const found = records.find(item => item.demo && item.snapshot.kind !== 'company');
@@ -1614,6 +1669,7 @@ document.addEventListener('click', async event => {
 });
 
 window.addEventListener('hashchange', () => {
+  if (dialog.open && !busy) dialog.close();
   render();
   window.scrollTo(0, 0);
 });

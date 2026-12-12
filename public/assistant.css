@@ -1,3 +1,7 @@
+.ledger-shortcuts { display: grid; gap: 10px; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); margin-bottom: 14px; }
+.ledger-shortcuts .button { flex-wrap: wrap; gap: 2px 8px; }
+.ledger-shortcuts small { color: var(--primary); }
+.booking-form [hidden] { display: none; }
 .assistant-entry {
   display: flex; align-items: center; gap: 12px;
   margin: 0 0 13px; padding: 11px 15px; border-radius: var(--radius);
@@ -26,6 +30,16 @@
 .assistant-tools .text-button, .assistant-result .text-button { padding-inline: 0; font-size: .89rem; }
 .assistant-tools .text-button { min-height: 30px; }
 .assistant-question { padding: 10px; border-radius: 10px; background: var(--soft); overflow-wrap: anywhere; }
+.agent-thread, .agent-pin { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-thread { border-top: 1px solid var(--line); padding-top: 5px; margin-top: 6px; font-size: .91rem; }
+.agent-thread details { min-width: 0; flex: 1; }
+.agent-thread summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.agent-thread ol { padding-left: 20px; margin-bottom: 3px; }
+.agent-thread .text-button { padding: 5px 0; min-height: 34px; text-align: left; overflow-wrap: anywhere; }
+.agent-pin > .row-main, .agent-pin > .list-row { flex: 1; min-width: 0; }
+.agent-pin .text-button { white-space: nowrap; }
+.agent-pin { padding-block: 4px; }
+.agent-pin small { display: block; }
 .assistant-result { padding: 0; overflow: hidden; }
 .assistant-result .assistant-highlight { padding: 17px; background: var(--hero); color: var(--on-hero); }
 .assistant-highlight h2 { color: var(--hero-emphasis); font-size: .95rem; font-weight: 550; }

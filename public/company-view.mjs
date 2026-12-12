@@ -104,7 +104,7 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
       `<div class="company-grid">${panel('本期工作', `<ol class="company-steps">${stages.map(([route, title, status]) =>
         `<li><a href="#${route}"><span>${safe(title)}</span><small class="muted">${safe(status)}</small></a></li>`).join('')}</ol>`)}
       ${panel('凭证识别', `${note('粘贴发票或银行回单文字，在本机提取日期、金额和编号。')}
-        ${button('粘贴凭证文本', 'company-recognize')}${recognitionResult()}`)}</div>`;
+        ${button('识别票据', 'receipt')} ${button('粘贴凭证文本', 'company-recognize')}${recognitionResult()}`)}</div>`;
   }
 
   function lineFields(index, line = {}) {
@@ -1237,5 +1237,6 @@ export function createCompanyUi({ getRecord, update, openDialog, money, safe, lo
     state().pendingVouchers = false;
     state().pendingBank = false;
   }
-  return { createForm, render, setPeriod, click, filterBankGroup, submit: submitForm };
+  function acceptReceipt(result) { state().recognition = result; }
+  return { createForm, render, setPeriod, click, filterBankGroup, submit: submitForm, acceptReceipt };
 }

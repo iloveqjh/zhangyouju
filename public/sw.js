@@ -1,6 +1,8 @@
-const CACHE = 'ledger-shell-v20';
+const CACHE = 'ledger-shell-v21';
 const ASSETS = ['/', '/app.mjs', '/style.css', '/import-layout.css', '/manifest.webmanifest',
   '/assistant-view.mjs', '/assistant-demo.mjs', '/brief-grants.mjs', '/assistant.css', '/src/assistant.mjs',
+  '/src/agent.mjs', '/src/memory.mjs', '/src/watch.mjs', '/src/receipts.mjs',
+  '/watch-view.mjs', '/receipt-view.mjs', '/watch.css', '/receipt.css',
   '/company.css', '/company-view.mjs', '/company-demo.mjs', '/file-export.mjs', '/src/company.mjs', '/src/company-device.mjs',
   '/src/company-tax.mjs', '/src/company-assist.mjs', '/src/company-reports.mjs', '/src/company-bank-suggestions.mjs', '/src/company-bank-import.mjs',
   '/src/company-cash-movement.mjs',

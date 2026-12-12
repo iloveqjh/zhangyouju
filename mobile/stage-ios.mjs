@@ -6,11 +6,14 @@ const web = join(mobile, 'www');
 const source = new URL('../src/', import.meta.url);
 const publicFiles = new URL('../public/', import.meta.url);
 const staticFiles = [
+  'watch.css', 'receipt.css',
   'style.css', 'assistant.css', 'import-layout.css', 'company.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
 ];
 const publicScripts = ['index.html', 'sw.js', 'app.mjs', 'assistant-view.mjs', 'assistant-demo.mjs', 'brief-grants.mjs',
+  'watch-view.mjs', 'receipt-view.mjs',
   'company-view.mjs', 'company-demo.mjs', 'file-export.mjs'];
 const browserModules = [
+  'agent.mjs', 'memory.mjs', 'watch.mjs', 'receipts.mjs',
   'assistant.mjs',
   'company-assist.mjs',
   'company-bank-import.mjs',
@@ -46,4 +49,6 @@ await Promise.all([
   ...browserModules.map(file => writeScript(source, destination, file)),
 ]);
 
+const { stageReceiptOcr } = await import('../scripts/receipt-stage.mjs');
+await stageReceiptOcr(web);
 console.log(`Staged the Ledger web app and ${browserModules.length} browser modules in ${web}`);

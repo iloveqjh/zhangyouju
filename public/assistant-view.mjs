@@ -1,10 +1,13 @@
-import { analyzeLedger, ASSISTANT_INTENTS, monthRange, parseQuestion, previousMonth, reviewQueue } from '/src/assistant.mjs';
+import { reviewQueue } from '/src/assistant.mjs';
+import { parseAgentTurn, resolveAgentTask, runLedgerAgent } from '/src/agent.mjs';
+import { rememberMerchant } from '/src/memory.mjs';
 import { createClassificationAdvisor } from '/src/imports.mjs';
-import { applyOperations, createOperation, FALLBACK_CATEGORIES } from '/src/core.mjs';
+import { applyOperations, createOperation, FALLBACK_CATEGORIES, isActiveCategory } from '/src/core.mjs';
 
 const topics = {
   overview: '收支概览', compare: '月度对比', largest: '大额支出', review: '整理分类',
   spending: '支出去向', income: '收入来源', refunds: '退款明细', accounts: '账户余额',
+  audit: '月度复盘', trend: '近三个月', watch: '预算提醒', memory: '商户偏好',
 };
 const mark = `<span class="assistant-symbol" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor"
   stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -19,8 +22,10 @@ const contribution = (details, key) => details.filter(row => row[key] !== '0')
   .map(row => ({ transactionId: row.transactionId, amountMinor: row[key] }));
 
 export function createAssistantView({ root, getRecord, money, safe, localDay, categoryPath,
-  categoryOptions, accountName, labels, dialog, openDialog, saveOps, nativeApp, isBusy, status }) {
+  categoryOptions, accountName, labels, dialog, openDialog, saveOps, nativeApp, isBusy, status,
+  updatePreferences, bookingDialog, openWatch }) {
   let period, route, draft, remote, evidence, changes, question, provider, reviewPage;
+  let answer, turns;
   const book = () => getRecord().snapshot;
   const todayMonth = () => localDay().slice(0, 7);
   const allowCloud = !nativeApp && location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -33,6 +38,8 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
     provider = null;
     route = { intent: 'overview', period: 'current' };
     question = '';
+    turns = [];
+    answer = null;
     reviewPage = 0;
     evidence = [];
     changes = new Map();
@@ -134,9 +141,9 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
     for (const id of changes.keys()) {
       if (!eligible.has(id)) changes.delete(id);
     }
-    const top = highlight('未分类收支', queue.length ? `${queue.length} 笔 · ${available} 笔可调整` : '没有待分类流水', rangeLabel(a.range));
+    const top = highlight(route.merchant ? route.merchant + ' · 未分类' : '未分类收支', queue.length ? `${queue.length} 笔 · ${available} 笔可调整` : '没有待分类流水', rangeLabel(a.range));
     if (!queue.length) return top + '<div class="assistant-body"><div class="assistant-more"><a href="#import">导入账单</a><a href="#transactions">查看流水 →</a></div></div>';
-    const advisor = createClassificationAdvisor(book());
+    const advisor = createClassificationAdvisor(book(), undefined, getRecord().preferences?.memory);
     const pages = Math.ceil(queue.length / reviewSize);
     reviewPage = Math.min(reviewPage, pages - 1);
     const visible = queue.slice(reviewPage * reviewSize, (reviewPage + 1) * reviewSize);
@@ -179,11 +186,144 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
     button.textContent = changes.size ? `预览 ${changes.size} 笔调整` : '预览调整';
   }
 
+  function conversation() {
+    if (!turns.length) return '';
+    return `<div class="agent-thread">
+      <details><summary><span>${safe(question)}</span> · ${turns.length} 轮</summary>
+        <ol>${turns.map((turn, index) => `<li><button type="button" data-turn="${index}" class="text-button">
+          ${safe(turn.question)} <small>${safe(turn.month)} · 重查</small></button></li>`).join('')}</ol>
+        <small>本页保留最近 12 轮。重查使用当前流水。</small></details>
+      <button type="button" class="text-button" data-assist="clear">新对话</button></div>`;
+  }
+
+  function series(a) {
+    const { series: points, context, amountMinor } = a;
+    const title = a.filterTitle || (context.categoryId && categoryPath(context.categoryId))
+      || { income: '收入', spending: '净支出', overview: '净收支', refunds: '净退款' }[context.intent];
+    const peak = points.reduce((max, point) => BigInt(difference(point.amountMinor)) > max ? BigInt(difference(point.amountMinor)) : max, 0n);
+    const info = context.compare ? '本期减上期' : '按日历月累计';
+    const value = context.compare && BigInt(amountMinor) > 0n ? '+' + money(amountMinor) : money(amountMinor);
+    const all = context.compare ? row('变化明细', amountMinor, points[1].transactions, info, points[0].transactions)
+      : row('全部明细', amountMinor, points.flatMap(item => item.transactions), info);
+    return highlight(title + (context.compare ? ' · 同期变化' : ' · 近 ' + points.length + ' 个月'), value,
+      context.compare ? points.map(item => rangeLabel(item.range)) : points[0].range.from + ' 至 ' + points.at(-1).range.to)
+      + `<div class="assistant-body"><ul class="list">${all}${points.map(item => row(item.period, item.amountMinor,
+        item.transactions, item.transactions.length + ' 笔', undefined, peak)).join('')}</ul></div>`;
+  }
+
+  function audit(a) {
+    const { summary, watch, queue, alerts, largest } = a;
+    const byId = new Map(book().transactions.map(tx => [tx.id, tx]));
+    const title = a.context.alertKind === 'duplicate' ? '疑似重复扣款' : a.context.alertKind === 'recurring' ? '可能的订阅' : '预算与提醒';
+    const top = summary ? highlight('月度复盘 · 净收支', money(summary.current.netMinor), rangeLabel(a.range))
+      : highlight(title, alerts.length ? alerts.length + ' 项待核对' : '暂无待核对提醒', rangeLabel(a.range));
+    let content = '';
+    if (summary) {
+      const metric = (name, field) => row(name, summary.current[field], contribution(summary.details, field));
+      const driver = summary.categories.find(item => item.deltaMinor !== '0');
+      const purchase = largest[0];
+      content += `<ul class="list">${metric('净收支明细', 'netMinor')}${metric('收入', 'incomeMinor')}${metric('净支出', 'expenseMinor')}
+        ${row('净支出变化', summary.delta.expenseMinor, contribution(summary.details, 'expenseMinor'), '对比 ' + rangeLabel(summary.previousRange), contribution(summary.previousDetails, 'expenseMinor'))}
+        ${driver ? row('变化最大 · ' + categoryPath(driver.categoryId), driver.deltaMinor, driver.transactions, '', driver.previousTransactions) : ''}
+        ${purchase ? row('最大一笔 · ' + (byId.get(purchase.transactionId).merchant || '支出'), purchase.amountMinor, purchase.transactions) : ''}</ul>`;
+    }
+    if (!a.context.alertKind) {
+      const budgets = (summary ? [watch.total].filter(Boolean) : watch.budgets);
+      content += budgets.length ? `<h3>预算执行</h3><ul class="list">${budgets.map(item => row(
+        item.categoryId ? categoryPath(item.categoryId) : '当月净支出', item.expenseMinor, item.entries,
+        '预算 ' + money(item.limitMinor) + (BigInt(item.remainingMinor) < 0n ? ' · 超出 ' : ' · 剩余 ') + money(difference(item.remainingMinor)))).join('')}</ul>`
+        : `<p class="muted">${summary ? '本月未设总预算' : '本月未设预算'}</p>`;
+    }
+    if (alerts.length) content += `<h3>待核对 · ${alerts.length} 项</h3><ul class="list">${alerts.slice(0, 6).map(item => {
+      const entries = item.kind === 'budget' ? watch.budgets.find(b => b.categoryId === item.categoryId).entries
+        : item.transactionIds.map(transactionId => ({ transactionId, amountMinor: byId.get(transactionId).amountMinor }));
+      const index = evidence.push({ title: item.title, entries }) - 1;
+      return `<li><button type="button" data-evidence="${index}" class="list-row"><span class="row-main">${safe(item.title)}
+        <small>${safe(item.message)}</small></span><span class="chevron">›</span></button></li>`;
+    }).join('')}</ul>`;
+    return top + `<div class="assistant-body">${content}<div class="assistant-more">
+      <button type="button" class="text-button" data-assist="open-watch">查看预算与全部提醒 →</button>
+      ${queue?.length ? `<button class="button" type="button" data-assist="organize">整理 ${queue.length} 笔未分类</button>` : ''}
+    </div></div>`;
+  }
+
+  function memory({ settings, habits }) {
+    const pinned = settings.pins.map((item, index) => `<li class="agent-pin">
+      <span class="row-main">${safe(item.merchant)}<small>${safe(categoryPath(item.categoryId))}
+      ${isActiveCategory(book().categories, item.categoryId) ? '' : ' · 已停用'}</small></span>
+      <button type="button" class="text-button" data-memory="edit" data-index="${index}">修改</button>
+      <button type="button" class="text-button" data-memory="forget" data-index="${index}">忘记</button></li>`).join('');
+    return highlight('商户偏好', '已记住 ' + settings.pins.length + ' 条', '仅用于此账本的分类建议，手动规则优先')
+      + `<div class="assistant-body"><div class="assistant-more"><button class="button" type="button" data-memory="add">添加偏好</button>
+        <button class="text-button" type="button" data-memory="toggle">${settings.history ? '停用历史建议' : '启用历史建议'}</button></div>
+        <ul class="list">${pinned}</ul>${pinned ? '<button type="button" class="text-button" data-memory="clear">清除全部偏好</button>' : ''}
+        ${settings.history ? `<h3>分类一致的常用商户</h3>${habits.length ? `<ul class="list">${habits.slice(0, 20).map((item, index) => {
+          const ref = evidence.push({ title: item.merchant, entries: item.entries }) - 1;
+          return `<li class="agent-pin"><button type="button" data-evidence="${ref}" class="list-row">
+            <span class="row-main">${safe(item.merchant)}<small>${safe(categoryPath(item.categoryId))} · ${item.months} 个月 · ${item.entries.length} 笔</small></span></button>
+            <button class="text-button" type="button" data-memory="learn" data-index="${index}">记住</button></li>`;
+        }).join('')}</ul>` : '<p class="muted">同一商户有两笔以上一致的分类后，可在这里核对并记住。</p>'}`
+          : '<p class="muted">已停用历史建议。手动规则和已记住的商户仍会使用。</p>'}
+        <small>偏好保存在本机，随 JSON 备份导出。忘记偏好会保留原始流水。</small></div>`;
+  }
+
+  function editMemory(button) {
+    const { memory: action, index } = button.dataset;
+    const { settings, habits } = answer;
+    const item = action === 'learn' ? habits[index] : settings.pins[index];
+    const kind = item?.kind || 'expense';
+    const remove = ['clear', 'forget', 'toggle'].includes(action);
+    const title = { add: '添加偏好', edit: '修改偏好', learn: '记住分类', forget: '忘记偏好', clear: '清除全部偏好',
+      toggle: settings.history ? '停用历史建议' : '启用历史建议' }[action];
+    const consequence = action === 'toggle' ? '只影响本账本的历史分类建议。已记住的商户偏好仍保留。'
+      : '将移除' + (item ? '「' + safe(item.merchant) + '」的' : '此账本全部') + '偏好。已有流水不变。';
+    openDialog(title, `<form id="agent-preference" class="form-grid">${remove ? `<p class="wide">${consequence}</p>` : `
+      <label class="wide">商户<input required name="merchant" maxlength="200" value="${safe(item?.merchant)}"${item ? ' readonly' : ''}></label>
+      <label>方向<select name="kind"${item ? ' disabled' : ''}>${['expense', 'income'].map(k =>
+        `<option value="${k}"${k === kind ? ' selected' : ''}>${labels[k]}</option>`).join('')}</select></label>
+      <label>偏好分类<select name="categoryId" required>${categoryOptions(kind, item?.categoryId, FALLBACK_CATEGORIES[kind])}</select></label>
+      <p class="wide muted">替换同方向同名商户的偏好，仅影响以后给出的建议。</p>`}
+      <button class="primary wide">确认${title}</button><p class="form-error wide" role="alert"></p></form>`);
+    const form = dialog.querySelector('#agent-preference');
+    const owner = getRecord();
+    form.elements.kind?.addEventListener('change', () => {
+      const next = form.elements.kind.value;
+      form.elements.categoryId.innerHTML = categoryOptions(next, '', FALLBACK_CATEGORIES[next]);
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (isBusy() || owner !== getRecord() || !form.isConnected) return;
+      try {
+        const next = action === 'toggle' ? { ...settings, history: !settings.history } :
+          remove ? { ...settings, pins: action === 'clear' ? [] : settings.pins.filter(pin => pin !== item) }
+            : rememberMerchant(book(), settings, { merchant: form.elements.merchant.value,
+              kind: form.elements.kind.value, categoryId: form.elements.categoryId.value });
+        await updatePreferences('memory', next);
+        if (form.isConnected) dialog.close();
+        if (root.querySelector('#assistant-search')) render();
+        status('商户偏好已更新。');
+      } catch (error) { form.querySelector('[role="alert"]').textContent = error.message; }
+    });
+  }
+
+  // A successful save must stay successful even if it invalidates the preceding filter.
+  function refresh() {
+    try { render(); }
+    catch (error) {
+      if (!['unknown_reference', 'invalid_category'].includes(error.code)) throw error;
+      reset();
+      render();
+      const alert = root.querySelector('#assistant-error');
+      alert.textContent = error.message + ' 已返回收支概览。';
+      alert.hidden = false;
+    }
+  }
+
   function render() {
     period ??= todayMonth();
-    const actual = route.period === 'previous' ? previousMonth(period) : period;
-    const through = actual === todayMonth() ? localDay() : undefined;
-    const result = analyzeLedger(book(), { ...route, period: actual, through });
+    const result = runLedgerAgent(getRecord(), route, period, localDay());
+    answer = result;
+    if (turns.length) turns.at(-1).month = answer.context.month;
     evidence = [];
     const record = getRecord();
     const sync = record.demo ? ' · 合成演示' : record.connected && record.pending.length ? ` · ${record.pending.length} 条待同步` : '';
@@ -196,33 +336,38 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
           <section class="panel" aria-label="查询条件">
             <form id="assistant-search" autocomplete="off" class="assistant-search">
               <label><span class="visually-hidden">向账本提问</span><input type="search" name="question" maxlength="200" required
-                value="${safe(question)}" placeholder="例如，上月餐饮花了多少？" enterkeyhint="search"></label>
+                placeholder="${turns.length ? '继续问，例如：那上个月呢？' : '问收支，或输入「记一笔 午餐 18」'}" enterkeyhint="search"></label>
               <button class="primary">查询</button>
             </form>
             <div class="assistant-choices" role="group" aria-label="快捷查询">${Object.entries(topics).map(([value, label]) =>
-              `<button type="button" class="button" data-topic="${value}" aria-pressed="${value === route.intent}">${label}</button>`).join('')}</div>
+              `<button type="button" class="button" data-topic="${value}" aria-pressed="${value === (route.span === 3 ? 'trend' : route.intent)}">${label}</button>`).join('')}</div>
             <div class="assistant-tools"><small>${provider ? safe(provider) + ' 识别 · 本地计算' : '本地查询'}${sync}</small>
               ${allowCloud ? '<button class="text-button" type="button" data-assist="cloud">用 AI 理解问题</button>' : ''}</div>
             <p role="alert" id="assistant-error" class="form-error" hidden></p>
+            ${conversation()}
             ${!record.demo && !book().transactions.length ? '<button class="button assistant-demo" type="button" data-action="assistant-demo">试用个人合成账本</button>' : ''}
           </section>
         </div>
         <section class="panel assistant-result${route.intent === 'review' ? ' assistant-review' : ''}" aria-label="查询结果" aria-live="polite">
-          ${route.intent === 'review' ? review(result) : figures(result)}
+          ${result.series ? series(result) : route.intent === 'review' ? review(result) : route.intent === 'memory' ? memory(result) :
+            result.watch ? audit(result) : figures(result)}
         </section>
       </div></div>`;
     root.querySelector('#assistant-search').addEventListener('submit', event => {
       event.preventDefault();
       if (isBusy()) return;
       const input = event.target.elements.question.value.trim();
-      const parsed = parseQuestion(input, book().categories);
-      if (!parsed) return fail('没有识别这个问题。可试试“上月支出”或“餐饮花了多少”，也可以点快捷查询。');
-      ask(parsed, input);
+      try {
+        const parsed = parse(input);
+        if (!parsed) return fail('没有识别这个问题。可试试“最近三个月餐饮支出”或“帮我复盘这个月”。');
+        ask(parsed, input);
+      } catch (error) { fail(error.message); }
     });
     updateChoices();
   }
 
   function fail(message) {
+    answer = null;
     const error = root.querySelector('#assistant-error');
     if (!error) return;
     error.hidden = false;
@@ -231,27 +376,33 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
     result.hidden = true;
   }
 
+  function parse(input) {
+    return parseAgentTurn(input, { snapshot: book(), context: answer?.context, selected: period, today: localDay() });
+  }
+
   function ask(parsed, input = '', source = null, selected = period) {
     try {
-      if (!parsed || !ASSISTANT_INTENTS.includes(parsed.intent) || !['previous', 'current'].includes(parsed.period)) {
-        return fail('未找到匹配的查询，请选择快捷查询。');
-      }
-      const active = parsed.period === 'previous' ? previousMonth(selected) : selected;
-      monthRange(active);
-      if (parsed.intent === 'compare') previousMonth(active);
-      if (parsed.intent !== 'review' || route.intent !== 'review' || period !== selected || route.period !== parsed.period) {
+      if (parsed?.booking) return bookingDialog(parsed.booking);
+      const task = resolveAgentTask(parsed, answer?.context, selected);
+      if (task.intent !== 'review' || route.intent !== 'review' || period !== selected || route.period !== task.period
+        || route.month !== task.month || route.merchant !== task.merchant) {
         changes.clear();
         reviewPage = 0;
       }
-      const old = { route, period, question, provider };
-      route = parsed;
+      const old = { route, period, question, provider, turns, answer };
+      route = task;
       period = selected;
-      question = input;
+      question = input || topics[parsed.intent];
       provider = source;
+      turns = [...turns.slice(-11), { question, task, selected, source }];
       try {
         render();
+        if (task.details && evidence.length) {
+          const index = task.span || task.compare ? 0 : ['spending','overview'].includes(task.intent) && !task.categoryId && !task.filter ? 2 : 0;
+          sources(Math.min(index, evidence.length - 1));
+        }
       } catch (error) {
-        ({ route, period, question, provider } = old);
+        ({ route, period, question, provider, turns, answer } = old);
         throw error;
       }
     } catch (error) {
@@ -332,7 +483,8 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
     if (!allowCloud) return;
     const input = root.querySelector('#assistant-search input').value.trim();
     if (!input) return status('先输入要识别的问题。', true);
-    const local = parseQuestion(input, book().categories);
+    let local;
+    try { local = parse(input); } catch (error) { return fail(error.message); }
     if (local) {
       ask(local, input);
       status('已在本机识别，问题没有外发。');
@@ -366,7 +518,7 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
     openDialog('用 AI 理解问题', `<form id="assistant-cloud"><p>本次只发送下方问题。请去掉姓名、商户、金额和账号。模型服务商可能收费。</p>
       <p class="assistant-question">${safe(input)}</p>
       <label>模型服务商<select name="provider">${providers.map(key => `<option value="${key}">${names[key]}</option>`).join('')}</select></label>
-      <p class="muted">仅识别查询类型与月份。流水留在本机，金额由账本计算。</p>
+      <p class="muted">模型只选择只读任务和月份。流水、偏好和上文留在本机。</p>
       <button class="primary">同意并发送一次</button><p class="form-error" role="alert" hidden></p></form>`);
     const form = dialog.querySelector('#assistant-cloud');
     form.addEventListener('submit', async event => {
@@ -427,7 +579,7 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
   root.addEventListener('change', event => {
     if (isBusy()) return;
     const field = event.target;
-    if (field.id === 'assistant-period') ask({ ...route, period: 'current' }, '', null, field.value);
+    if (field.id === 'assistant-period') ask({ ...route, month: undefined, details: false, period: 'current' }, '', null, field.value);
     if (field.dataset.classify) {
       if (field.value) changes.set(field.dataset.classify, field.value);
       else changes.delete(field.dataset.classify);
@@ -436,9 +588,17 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
   });
   root.addEventListener('click', event => {
     if (isBusy()) return;
-    const button = event.target.closest('[data-home-intent],[data-assist],[data-topic],[data-evidence]');
+    const button = event.target.closest('[data-home-intent],[data-assist],[data-topic],[data-evidence],[data-turn],[data-memory]');
     if (!button) return;
     const { homeIntent, assist, topic, evidence: index } = button.dataset;
+    if (button.dataset.memory) return editMemory(button);
+    if (button.dataset.turn) {
+      const turn = turns[Number(button.dataset.turn)];
+      return ask(turn.task, turn.question, turn.source, turn.selected);
+    }
+    if (assist === 'open-watch') return openWatch(answer.context.month);
+    if (assist === 'organize') return ask({ intent: 'review', period: 'current', month: answer.context.month });
+    if (assist === 'clear') { reset(); render(); root.querySelector('#assistant-search input').focus(); return; }
     if (homeIntent) route = { intent: homeIntent, period: 'current' };
     if (topic) return ask({ intent: topic, period: 'current' });
     if (index) return sources(Number(index));
@@ -457,5 +617,5 @@ export function createAssistantView({ root, getRecord, money, safe, localDay, ca
       updateChoices();
     }
   });
-  return { home, render, reset, classificationHistory, confirm };
+  return { home, render: refresh, reset, classificationHistory, confirm };
 }
